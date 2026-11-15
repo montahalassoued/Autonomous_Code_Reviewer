@@ -1,0 +1,5 @@
+# One namespace keeps every object of the reviewer together and easy to delete.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: code-reviewer

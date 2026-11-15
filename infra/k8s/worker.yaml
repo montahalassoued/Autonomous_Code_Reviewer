@@ -1,0 +1,52 @@
+# The review worker: same image as the api, another command, exactly one copy, no port.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+spec:
+  replicas: 1
+  # Stop the old worker before starting the new one, so two workers never take the same job during an update.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: worker
+  template:
+    metadata:
+      labels:
+        app: worker
+    spec:
+      imagePullSecrets:
+        - name: dockerhub-credentials
+      # Let an in-flight review finish before SIGKILL (stop_grace_period: 10m in docker-compose.yml).
+      terminationGracePeriodSeconds: 600
+      securityContext:
+        runAsNonRoot: true
+      initContainers:
+        - name: wait-for-dependencies
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z postgres 5432 && nc -z azurite 10001; do echo waiting; sleep 2; done"]
+          securityContext:
+            runAsUser: 10001
+      containers:
+        - name: worker
+          image: montahalassoued/code-reviewer:latest
+          imagePullPolicy: Always
+          command: ["python", "-m", "app.worker"]
+          envFrom:
+            - secretRef:
+                name: reviewer-secrets
+            - configMapRef:
+                name: reviewer-cluster-config
+          securityContext:
+            allowPrivilegeEscalation: false
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {memory: 2Gi}
+          volumeMounts:
+            - name: target-repo
+              mountPath: /app/target_repo
+      volumes:
+        # Scratch space for the clone; a restarted pod clones again (a shallow clone, a few seconds).
+        - name: target-repo
+          emptyDir: {}

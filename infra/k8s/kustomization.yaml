@@ -1,0 +1,11 @@
+# `kubectl apply -k infra/k8s` applies every file below into the code-reviewer namespace.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: code-reviewer
+resources:
+  - namespace.yaml
+  - cluster-config.yaml
+  - postgres.yaml
+  - azurite.yaml
+  - api.yaml
+  - worker.yaml

@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: reviewer-cluster-config
+data:
+  $patch: replace
+  JOBS_BACKEND: azure
+  DEDUPE_BACKEND: postgres

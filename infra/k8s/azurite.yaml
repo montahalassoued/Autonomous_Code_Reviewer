@@ -1,0 +1,58 @@
+# Azurite, the local Azure Storage emulator; only its queue service (10001) is used.
+apiVersion: v1
+kind: Service
+metadata:
+  name: azurite
+spec:
+  selector:
+    app: azurite
+  ports:
+    - port: 10001
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: azurite-data
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: azurite
+spec:
+  replicas: 1
+  # The disk can be attached to one pod at a time, so stop the old pod before starting the new one.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: azurite
+  template:
+    metadata:
+      labels:
+        app: azurite
+    spec:
+      containers:
+        - name: azurite
+          image: mcr.microsoft.com/azure-storage/azurite:3.33.0
+          command: ["azurite-queue", "--location", "/data", "--queueHost", "0.0.0.0", "--loose", "--skipApiVersionCheck"]
+          ports:
+            - containerPort: 10001
+          readinessProbe:
+            tcpSocket:
+              port: 10001
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: azurite-data

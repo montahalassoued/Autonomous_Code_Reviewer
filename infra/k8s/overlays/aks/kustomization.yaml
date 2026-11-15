@@ -1,0 +1,26 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: code-reviewer
+
+resources:
+  - ../../namespace.yaml
+  - ../../cluster-config.yaml
+  - ../../postgres.yaml
+  - ../../azurite.yaml
+  - ../../api.yaml
+  - ../../worker.yaml
+
+patches:
+  - path: cluster-config-patch.yaml
+  - path: api-patch.yaml
+  - path: worker-patch.yaml
+  - path: delete-local-postgres-service.yaml
+  - path: delete-local-postgres-statefulset.yaml
+  - path: delete-local-azurite-service.yaml
+  - path: delete-local-azurite-deployment.yaml
+  - path: delete-local-azurite-pvc.yaml
+
+images:
+  - name: montahalassoued/code-reviewer
+    newName: montahalassoued/code-reviewer
+    newTag: latest

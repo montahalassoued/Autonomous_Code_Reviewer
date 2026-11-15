@@ -1,0 +1,17 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+spec:
+  template:
+    spec:
+      initContainers: null
+      containers:
+        - name: api
+          envFrom:
+            - secretRef:
+                name: reviewer-secrets
+            - configMapRef:
+                name: reviewer-cluster-config
+            - secretRef:
+                name: reviewer-runtime-config

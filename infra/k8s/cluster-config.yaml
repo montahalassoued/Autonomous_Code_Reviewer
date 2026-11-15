@@ -1,0 +1,13 @@
+# Settings that point the api and worker at the in-cluster postgres and azurite (same values as x-jobs-env in docker-compose.yml).
+# Listed after the secret in envFrom, so these win over any copy in .env.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: reviewer-cluster-config
+data:
+  JOBS_BACKEND: azure
+  DEDUPE_BACKEND: postgres
+  # Local-only credentials of postgres.yaml, not a secret.
+  DATABASE_URL: postgresql://reviewer:reviewer@postgres:5432/reviewer
+  # Azurite's well-known public dev account; it only works against the local emulator.
+  AZURE_STORAGE_CONNECTION_STRING: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;QueueEndpoint=http://azurite:10001/devstoreaccount1;"

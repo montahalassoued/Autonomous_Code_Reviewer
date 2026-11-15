@@ -1,0 +1,60 @@
+# Postgres as a StatefulSet: a stable name (postgres-0) and its own disk that survives pod restarts.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+spec:
+  selector:
+    app: postgres
+  ports:
+    - port: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          # pgvector build of Postgres 16, same image as docker-compose.yml and CI.
+          image: pgvector/pgvector:pg16
+          env:
+            - name: POSTGRES_USER
+              value: reviewer
+            - name: POSTGRES_PASSWORD
+              value: reviewer
+            - name: POSTGRES_DB
+              value: reviewer
+            # A subfolder, because a fresh volume root may hold lost+found and initdb refuses a non-empty folder.
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "reviewer", "-d", "reviewer"]
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 1Gi}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 2Gi

@@ -1,0 +1,117 @@
+name: kubernetes-cd
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy-aks:
+    name: Build and deploy to AKS
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      IMAGE: montahalassoued/code-reviewer:${{ github.sha }}
+      AKS_RESOURCE_GROUP: ${{ vars.AKS_RESOURCE_GROUP }}
+      AKS_CLUSTER_NAME: ${{ vars.AKS_CLUSTER_NAME }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+      DATABASE_URL: ${{ secrets.AKS_DATABASE_URL }}
+      AZURE_STORAGE_CONNECTION_STRING: ${{ secrets.AKS_AZURE_STORAGE_CONNECTION_STRING }}
+      REVIEWER_ENV_FILE: ${{ secrets.AKS_REVIEWER_ENV_FILE }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check required settings
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in AKS_RESOURCE_GROUP AKS_CLUSTER_NAME AZURE_CLIENT_ID \
+            AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID DOCKERHUB_USERNAME \
+            DOCKERHUB_TOKEN DATABASE_URL AZURE_STORAGE_CONNECTION_STRING \
+            REVIEWER_ENV_FILE; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::$name is not configured"
+              exit 1
+            fi
+          done
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ env.IMAGE }}
+          build-args: |
+            PYTHON_VERSION=3.11
+
+      - name: Log in to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Install kubelogin
+        uses: azure/use-kubelogin@v1
+        with:
+          kubelogin-version: latest
+
+      - name: Connect to AKS
+        shell: bash
+        run: |
+          az aks get-credentials \
+            --resource-group "$AKS_RESOURCE_GROUP" \
+            --name "$AKS_CLUSTER_NAME" \
+            --overwrite-existing
+          kubelogin convert-kubeconfig -l azurecli
+
+      - name: Create runtime secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s' "$REVIEWER_ENV_FILE" > "$RUNNER_TEMP/reviewer.env"
+          kubectl create namespace code-reviewer \
+            --dry-run=client -o yaml | kubectl apply -f -
+          kubectl create secret generic reviewer-secrets \
+            --from-env-file="$RUNNER_TEMP/reviewer.env" \
+            --namespace code-reviewer \
+            --dry-run=client -o yaml | kubectl apply -f -
+          kubectl create secret docker-registry dockerhub-credentials \
+            --docker-server=https://index.docker.io/v1/ \
+            --docker-username="$DOCKERHUB_USERNAME" \
+            --docker-password="$DOCKERHUB_TOKEN" \
+            --namespace code-reviewer \
+            --dry-run=client -o yaml | kubectl apply -f -
+          kubectl create secret generic reviewer-runtime-config \
+            --from-literal=DATABASE_URL="$DATABASE_URL" \
+            --from-literal=AZURE_STORAGE_CONNECTION_STRING="$AZURE_STORAGE_CONNECTION_STRING" \
+            --namespace code-reviewer \
+            --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Set immutable image tag
+        shell: bash
+        run: |
+          sed -i "s/newTag: latest/newTag: ${GITHUB_SHA}/" infra/k8s/overlays/aks/kustomization.yaml
+
+      - name: Deploy to AKS
+        run: kubectl apply -k infra/k8s/overlays/aks
+
+      - name: Wait for rollout
+        run: |
+          kubectl rollout status deployment/api -n code-reviewer --timeout=10m
+          kubectl rollout status deployment/worker -n code-reviewer --timeout=10m

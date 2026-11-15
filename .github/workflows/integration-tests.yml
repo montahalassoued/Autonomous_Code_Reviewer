@@ -1,18 +1,8 @@
-# File purpose: Manual-only run of tests/integration/: the tests that call the REAL
-#   APIs (Groq, GitHub). It is separate from ci-cd.yml, which never calls the APIs.
-# Inputs: workflow_dispatch only (Actions tab > integration-tests > Run workflow).
-#   GitHub secrets: GROQ_API_KEY and INTEGRATION_GITHUB_TOKEN.
-#   INTEGRATION_GITHUB_TOKEN is a personal access token. It is NOT named GITHUB_TOKEN, because
-#   GitHub reserves that name for the built-in workflow token and will not let you create a secret with it.
-# Outputs: The pytest result in the job log.
-#   WARNING: each run consumes API quota (Groq) and may hit rate limits or
-#   cost money on paid tiers. It never runs on push or on pull requests.
-
 name: integration-tests
+
 
 on:
   workflow_dispatch:
-
 permissions:
   contents: read
 
@@ -23,7 +13,7 @@ jobs:
     timeout-minutes: 60
     env:
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-      GITHUB_TOKEN: ${{ secrets.INTEGRATION_GITHUB_TOKEN }}   # the app reads GITHUB_TOKEN from the env
+      GITHUB_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
         with:
