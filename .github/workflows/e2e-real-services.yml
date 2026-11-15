@@ -1,0 +1,115 @@
+name: e2e-real-services
+
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: Repository containing the real push range
+        required: true
+        default: montahalassoued/Autonomous_Code_Reviewer
+      ref:
+        description: Branch ref from the push event
+        required: true
+        default: refs/heads/main
+      before_sha:
+        description: Commit before the tested push
+        required: true
+      after_sha:
+        description: Commit after the tested push
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  real-compose-e2e:
+    name: Real webhook-to-review E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      GITHUB_TOKEN: ${{ secrets.E2E_GITHUB_TOKEN }}
+      GITHUB_WEBHOOK_SECRET: ${{ secrets.E2E_WEBHOOK_SECRET }}
+      ALLOWED_REPOS: ${{ inputs.repository }}
+      E2E_REPOSITORY: ${{ inputs.repository }}
+      E2E_REF: ${{ inputs.ref }}
+      E2E_BEFORE_SHA: ${{ inputs.before_sha }}
+      E2E_AFTER_SHA: ${{ inputs.after_sha }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check real-service secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in GROQ_API_KEY GITHUB_TOKEN GITHUB_WEBHOOK_SECRET; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::$name is not configured"
+              exit 1
+            fi
+          done
+
+      - name: Create real test environment
+        run: |
+          cat > .env <<EOF
+          GROQ_API_KEY=${GROQ_API_KEY}
+          GITHUB_TOKEN=${GITHUB_TOKEN}
+          GITHUB_WEBHOOK_SECRET=${GITHUB_WEBHOOK_SECRET}
+          ALLOWED_REPOS=${ALLOWED_REPOS}
+          REVIEW_QUEUE_NAME=e2e-real-${GITHUB_RUN_ID}
+          EOF
+
+      - name: Start Compose stack
+        run: docker compose up -d --build
+
+      - name: Wait for gateway
+        run: |
+          for attempt in {1..30}; do
+            curl --fail --silent http://127.0.0.1:8000/health && exit 0
+            sleep 2
+          done
+          docker compose ps
+          docker compose logs api gateway worker
+          exit 1
+
+      - name: Send signed push webhook
+        run: |
+          payload="$(jq -nc \
+            --arg ref "$E2E_REF" \
+            --arg before "$E2E_BEFORE_SHA" \
+            --arg after "$E2E_AFTER_SHA" \
+            --arg repository "$E2E_REPOSITORY" \
+            '{ref:$ref,before:$before,after:$after,repository:{full_name:$repository},deleted:false,commits:[{modified:["app/e2e.py"]}]}')"
+          signature="$(printf '%s' "$payload" | openssl dgst -sha256 -hmac "$GITHUB_WEBHOOK_SECRET" -hex | sed 's/^.* //')"
+          curl --fail --silent --show-error \
+            -X POST http://127.0.0.1:8000/webhook/github \
+            -H "Content-Type: application/json" \
+            -H "X-GitHub-Event: push" \
+            -H "X-GitHub-Delivery: e2e-${GITHUB_RUN_ID}" \
+            -H "X-Hub-Signature-256: sha256=${signature}" \
+            --data "$payload"
+
+      - name: Wait for posted review
+        run: |
+          for attempt in {1..120}; do
+            status="$(docker compose exec -T postgres psql -U reviewer -d reviewer -Atc \
+              "SELECT status FROM reviews JOIN repos ON repos.id = reviews.repo_id WHERE repos.full_name = '${E2E_REPOSITORY}' AND head_sha = '${E2E_AFTER_SHA}';" \
+              | tr -d '[:space:]')"
+            if [ "$status" = "posted" ]; then
+              exit 0
+            fi
+            if [ "$status" = "failed" ] || [ "$status" = "skipped" ]; then
+              docker compose logs worker
+              exit 1
+            fi
+            sleep 15
+          done
+          docker compose logs worker
+          exit 1
+
+      - name: Stop Compose
+        if: always()
+        run: |
+          docker compose down -v
+          rm -f .env

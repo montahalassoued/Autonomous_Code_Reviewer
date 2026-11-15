@@ -54,3 +54,9 @@ This job runs only on `main`, and only once the Azure variables exist in GitHub.
 The worker goes first, so a consumer exists before the API starts enqueueing. The worker's "running" check only proves its container started. Reviews queued before it reads the queue wait there; none are lost.
 
 The setup is in [`infra/README.md`](../infra/README.md).
+
+## End-to-end workflows
+
+[`e2e-tests.yml`](../.github/workflows/e2e-tests.yml) runs on pull requests and pushes. It starts the real Compose gateway, API, Azurite queue, and PostgreSQL, sends a signed push webhook, and exercises the worker queue lifecycle with a fake review boundary. It uses no Groq or GitHub credentials.
+
+[`e2e-real-services.yml`](../.github/workflows/e2e-real-services.yml) is manual because it consumes Groq quota and uses a real GitHub commit range. Provide `GROQ_API_KEY`, `E2E_GITHUB_TOKEN` with permission to read and comment on the target repository, and `E2E_WEBHOOK_SECRET`, then enter an existing `before_sha`/`after_sha` range containing code changes.

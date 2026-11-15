@@ -1,0 +1,64 @@
+name: e2e-tests
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compose-e2e:
+    name: Compose webhook-to-database E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DATABASE_URL: postgresql://reviewer:reviewer@localhost:5432/reviewer
+      AZURE_STORAGE_CONNECTION_STRING: DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;QueueEndpoint=http://127.0.0.1:10001/devstoreaccount1;
+      GITHUB_WEBHOOK_SECRET: test-secret
+      E2E_WEBHOOK_URL: http://127.0.0.1:8000/webhook/github
+      E2E_REPOSITORY: test-owner/test-repo
+      ALLOWED_REPOS: test-owner/test-repo
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install project requirements
+        run: pip install -r requirements.txt
+
+      - name: Create test environment
+        run: |
+          cat > .env <<EOF
+          GITHUB_WEBHOOK_SECRET=test-secret
+          ALLOWED_REPOS=test-owner/test-repo
+          REVIEW_QUEUE_NAME=e2e-${GITHUB_RUN_ID}
+          EOF
+
+      - name: Start Compose infrastructure
+        run: docker compose up -d --build --scale worker=0
+
+      - name: Wait for gateway
+        run: |
+          for attempt in {1..30}; do
+            curl --fail --silent http://127.0.0.1:8000/health && exit 0
+            sleep 2
+          done
+          docker compose ps
+          docker compose logs api gateway
+          exit 1
+
+      - name: Run infrastructure E2E test
+        run: python -m pytest tests/integration/test_pipeline_e2e.py -q
+
+      - name: Stop Compose
+        if: always()
+        run: docker compose down -v
