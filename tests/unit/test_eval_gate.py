@@ -48,7 +48,7 @@ def test_a_new_error_on_a_replayed_case_is_a_regression():
     print("OK - an agent that now fails on recorded answers fails the gate")
 
 
-# The real recording through the real graph: undoing the cross-agent merge brings back logic's duplicate of the SQL bug.
+# The real recording through the real graph: undoing the cross-agent merge restores the separate noisy findings.
 def test_the_gate_catches_a_real_regression_on_the_committed_recording(monkeypatch):
     cases = [case for case in load_review_cases() if case["id"] == "sec_sql_injection_search"]
     baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
@@ -59,5 +59,8 @@ def test_the_gate_catches_a_real_regression_on_the_committed_recording(monkeypat
     monkeypatch.setattr("review.pipeline.synthesizer.merge_cross_agent_findings", lambda findings: findings)
     records, _ = run_eval(cases, runs=1, label="gate", cache=CallCache(RECORDING), live_client=None)
     assert run_gate(baseline, records) == 1
-    assert compare_to_baseline(baseline, records)["regressions"] == ["sec_sql_injection_search#run1#review: duplicates 0 -> 1"]
-    print("OK - removing the cross-agent merge fails the gate on recorded answers, with no API call")
+    assert compare_to_baseline(baseline, records)["regressions"] == [
+        "sec_sql_injection_search#run1#review: noise 1 -> 2",
+        "sec_sql_injection_search#run1#review: blocking_noise 1 -> 2",
+    ]
+    print("OK - removing the cross-agent merge restores noisy findings and fails the gate on recorded answers")

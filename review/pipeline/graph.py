@@ -11,6 +11,7 @@ from review.agents.security.agent import security_node
 from review.agents.logic.agent import logic_node
 from review.agents.quality.agent import quality_node
 from review.pipeline.synthesizer import synthesizer_node
+from review.context.context_builder import build_context
 
 
 # The review categories: each is a node name, an agent module and the
@@ -55,11 +56,23 @@ def with_review_tool_context(node: Callable[..., dict], default_context: ToolCon
     return run
 
 
+# Select repository context once from the exact reviewed checkout, before agents fan out.
+def build_review_context_node(default_context: ToolContext) -> Callable[[ReviewState], dict]:
+    def run(state: ReviewState) -> dict:
+        tool_context = state.get("tool_context") or default_context
+        if tool_context.code_graph is None:
+            return {"review_context": ""}
+        result = build_context(tool_context.code_graph, state["pr_diff"])
+        return {"review_context": result.rendered}
+    return run
+
+
 # Assembles and compiles the StateGraph. graph_index and repo_path: a fixed repo for every review (the eval, tests); the worker passes one per job instead.
 def build_graph(graph_index=None, repo_path: str | None = None):
     graph = StateGraph(ReviewState)
 
     default_context = ToolContext(repo_root=Path(repo_path) if repo_path else None, code_graph=graph_index)
+    graph.add_node("build_context", build_review_context_node(default_context))
     graph.add_node("security", isolate_agent_failure("security", with_review_tool_context(security_node, default_context)))
     graph.add_node("logic", isolate_agent_failure("logic", with_review_tool_context(logic_node, default_context)))
     graph.add_node("quality", isolate_agent_failure("quality", with_review_tool_context(quality_node, default_context)))
@@ -72,8 +85,9 @@ def build_graph(graph_index=None, repo_path: str | None = None):
     # for all active parallel branches to finish before running a node
     # that they all share as their only target - this is what guarantees
     # join_agents (and therefore synthesizer) runs exactly once per review.
+    graph.add_edge(START, "build_context")
     for agent in REVIEW_AGENTS:
-        graph.add_edge(START, agent)
+        graph.add_edge("build_context", agent)
         graph.add_edge(agent, "join_agents")
 
     graph.add_edge("join_agents", "synthesizer")

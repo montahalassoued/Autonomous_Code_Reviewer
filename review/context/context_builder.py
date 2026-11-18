@@ -2,6 +2,7 @@ from dataclasses import dataclass
 import os
 
 from review.diff.diff_line_map import map_diff_lines
+from review.safety.secret_redactor import redact_for_llm
 
 
 DEFAULT_MAX_CONTEXT_CHARS = 24_000
@@ -38,6 +39,7 @@ class ContextBlock:
 @dataclass(frozen=True)
 class ContextBuildResult:
     blocks: tuple[ContextBlock, ...]
+    selected_blocks: tuple[ContextBlock, ...]
     omitted_blocks: int
     rendered: str
 
@@ -72,12 +74,12 @@ def _add_block(blocks: dict[str, ContextBlock], graph, node_id: str, reason: str
     function = _function(graph, node_id)
     blocks[node_id] = ContextBlock(
         node_id=node_id,
-        file_path=function.file_path,
+        file_path=redact_for_llm(function.file_path),
         qualified_name=function.qualified_name,
         start_line=function.start_line,
         end_line=function.end_line,
         reason=reason,
-        code=function.code,
+        code=redact_for_llm(function.code),
     )
 
 
@@ -107,8 +109,9 @@ def _ordered_blocks(blocks: dict[str, ContextBlock]) -> list[ContextBlock]:
     return sorted(blocks.values(), key=priority)
 
 
-def _render_blocks(blocks: list[ContextBlock], max_chars: int) -> tuple[str, int]:
+def _render_blocks(blocks: list[ContextBlock], max_chars: int) -> tuple[str, tuple[ContextBlock, ...], int]:
     rendered: list[str] = []
+    selected: list[ContextBlock] = []
     used = 0
     omitted = 0
     for block in blocks:
@@ -118,11 +121,12 @@ def _render_blocks(blocks: list[ContextBlock], max_chars: int) -> tuple[str, int
             omitted += 1
             continue
         rendered.append(text)
+        selected.append(block)
         used += len(separator) + len(text)
-    return "\n\n".join(rendered), omitted
+    return "\n\n".join(rendered), tuple(selected), omitted
 
 
 def build_context(graph, diff: str, max_chars: int | None = None) -> ContextBuildResult:
     blocks = _ordered_blocks(_collect_blocks(graph, diff))
-    rendered, omitted = _render_blocks(blocks, max_chars or max_context_chars())
-    return ContextBuildResult(tuple(blocks), omitted, rendered)
+    rendered, selected_blocks, omitted = _render_blocks(blocks, max_chars or max_context_chars())
+    return ContextBuildResult(tuple(blocks), selected_blocks, omitted, rendered)

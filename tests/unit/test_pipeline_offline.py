@@ -4,7 +4,6 @@ import pytest
 
 from code_index.ast_parser import parse_file
 from code_index.knowledge_graph import build_knowledge_graph
-from review.agents.agent_runner import EMPTY_CONTEXT_SUMMARY
 from review.pipeline.graph import REVIEW_AGENTS, ReviewAgentsUnavailable, build_graph
 
 
@@ -118,6 +117,18 @@ def test_the_review_cost_adds_up_over_the_parallel_agents(monkeypatch):
     print(f"OK - {agents} agents, one call each: the counters are summed, not overwritten")
 
 
+def test_the_graph_delivers_structural_context_to_each_agent(monkeypatch):
+    calls = install_fakes(monkeypatch, CLEAN_AGENT_REPLY)
+
+    run_review()
+
+    assert len(calls) == len(REVIEW_AGENTS)
+    for role, request in calls:
+        prompt = request["messages"][0]["content"]
+        assert "Changed symbol: verify_password" in prompt
+        assert role in REVIEW_AGENTS
+
+
 def test_pr_with_findings_reaches_the_synthesizer(monkeypatch):
     install_fakes(monkeypatch, FINDING_REPLY)
 
@@ -128,7 +139,7 @@ def test_pr_with_findings_reaches_the_synthesizer(monkeypatch):
     print("OK - findings from all review agents merged and rendered once")
 
 
-def test_agent_prompts_carry_the_diff_and_the_empty_context_note(monkeypatch):
+def test_agent_prompts_carry_the_diff_and_prepared_context(monkeypatch):
     calls = install_fakes(monkeypatch, CLEAN_AGENT_REPLY)
 
     run_review()
@@ -136,8 +147,8 @@ def test_agent_prompts_carry_the_diff_and_the_empty_context_note(monkeypatch):
     for role, request in calls:
         prompt = request["messages"][0]["content"]
         assert "+    if not hashed:" in prompt, f"{role} did not get the diff"
-        assert EMPTY_CONTEXT_SUMMARY in prompt, f"{role} should be told to use its tools for context"
-    print("OK - every agent prompt has the diff and the 'use your tools' context note")
+        assert "Changed symbol: verify_password" in prompt, f"{role} did not get structural context"
+    print("OK - every agent prompt has the diff and prepared structural context")
 
 
 def test_agents_get_their_tools_through_the_graph(monkeypatch, tmp_path):
