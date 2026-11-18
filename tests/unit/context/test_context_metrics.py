@@ -2,6 +2,8 @@ from review.context.context_builder import build_context
 from review.context.context_metrics import context_block_key, measure_context
 from code_index.ast_parser import parse_file
 from code_index.knowledge_graph import build_knowledge_graph
+from eval.context_quality import evaluate_golden_case
+from eval.review_harness.case_builder import load_review_cases
 
 
 SOURCE = '''def validate_user(user):
@@ -46,3 +48,16 @@ def test_context_metrics_report_precision_recall_and_duplicates():
     assert metrics.recall == 1.0
     assert metrics.omitted_relevant == 0
     assert metrics.duplicate_count == 0
+
+
+def test_real_golden_case_has_labeled_context():
+    case = next(
+        case for case in load_review_cases()
+        if case["id"] == "sec_sql_injection_search"
+    )
+
+    metrics = evaluate_golden_case(case)
+
+    assert metrics["id"] == "sec_sql_injection_search"
+    assert metrics["expected_count"] == 2
+    assert metrics["relevant_selected"] >= 1

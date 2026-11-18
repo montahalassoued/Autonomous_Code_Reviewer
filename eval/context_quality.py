@@ -1,9 +1,13 @@
 import argparse
+import shutil
 import json
+import tempfile
 from pathlib import Path
 
+from code_index.ingestion import ingest_repository
 from code_index.ast_parser import parse_file
 from code_index.knowledge_graph import build_knowledge_graph
+from eval.review_harness.case_builder import FIXTURE_REPO, apply_edits, load_review_cases
 from review.context.context_builder import build_context
 from review.context.context_metrics import measure_context
 
@@ -30,6 +34,32 @@ def evaluate_case(case: dict) -> dict:
     return {"id": case["id"], **metrics.__dict__}
 
 
+def evaluate_golden_case(case: dict) -> dict:
+    expected_symbols = set(case.get("context_expected_symbols", []))
+    if not expected_symbols:
+        return {}
+
+    with tempfile.TemporaryDirectory() as directory:
+        repo = Path(directory) / "review_repo"
+        shutil.copytree(FIXTURE_REPO, repo)
+        edited_files = apply_edits(case["id"], case["edits"], repo)
+        for file_path, (_, edited_source) in edited_files.items():
+            target = repo / file_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(edited_source, encoding="utf-8")
+
+        graph = ingest_repository(str(repo))
+        result = build_context(graph, case["diff_text"])
+
+    metrics = measure_context(
+        result.selected_blocks,
+        expected_symbols,
+        result.omitted_blocks,
+        len(result.rendered),
+    )
+    return {"id": case["id"], **metrics.__dict__}
+
+
 def format_report(records: list[dict]) -> str:
     lines = ["# Context quality", ""]
     lines.append("| case | precision | recall | selected | relevant | omitted relevant | duplicates | omitted blocks | rendered chars |")
@@ -48,6 +78,11 @@ def main() -> None:
     parser.add_argument("--cases", type=Path, default=DEFAULT_CASES)
     arguments = parser.parse_args()
     records = [evaluate_case(case) for case in load_cases(arguments.cases)]
+    golden_cases = [
+        case for case in load_review_cases()
+        if case.get("context_expected_symbols")
+    ]
+    records.extend(evaluate_golden_case(case) for case in golden_cases)
     print(format_report(records))
 
 

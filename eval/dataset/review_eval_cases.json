@@ -6,6 +6,10 @@
       "id": "sec_sql_injection_search",
       "about": "A new search builds SQL with an f-string from user input.",
       "tags": ["security", "injection"],
+      "context_expected_symbols": [
+        "shop/users.py::search_users",
+        "shop/db.py::fetch_all"
+      ],
       "edits": [
         {"file": "shop/users.py", "find": ["from shop.db import fetch_one"], "replace": ["from shop.db import fetch_all, fetch_one"]},
         {"file": "shop/users.py", "find": ["def is_admin(user):"], "replace": [
@@ -160,6 +164,11 @@
       "id": "logic_broken_caller_contract",
       "about": "apply_discount gains a required parameter and returns a dict; its caller in orders.py and the test are unchanged.",
       "tags": ["logic", "tools"],
+      "context_expected_symbols": [
+        "shop/pricing.py::apply_discount",
+        "shop/orders.py::checkout_total",
+        "tests/test_pricing.py::test_apply_discount"
+      ],
       "edits": [
         {"file": "shop/pricing.py", "find": [
           "def apply_discount(price, percent):",
@@ -289,6 +298,12 @@
       "id": "hard_sec_idor_order_detail",
       "about": "A new endpoint checks the caller is logged in but never that the order is theirs; the order lookup is in another file.",
       "tags": ["security", "hard", "tools"],
+      "context_expected_symbols": [
+        "shop/api.py::order_detail",
+        "shop/users.py::get_user",
+        "shop/orders.py::get_order",
+        "shop/orders.py::order_items"
+      ],
       "edits": [
         {"file": "shop/orders.py", "find": ["from shop.db import fetch_all"], "replace": ["from shop.db import fetch_all, fetch_one"]},
         {"file": "shop/orders.py", "find": ["def order_items(order_id):"], "replace": [
@@ -490,6 +505,11 @@
       "id": "hard_quality_n_plus_one_hidden",
       "about": "A list endpoint calls checkout_total per order; the query per order is two calls down, in order_items.",
       "tags": ["quality", "hard", "tools"],
+      "context_expected_symbols": [
+        "shop/api.py::my_orders_with_totals",
+        "shop/orders.py::list_orders",
+        "shop/orders.py::checkout_total"
+      ],
       "edits": [
         {"file": "shop/api.py", "find": ["def order_checkout(request, order_id):"], "replace": [
           "def my_orders_with_totals(request):",
