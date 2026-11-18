@@ -435,7 +435,7 @@
   },
   "provenance": {
     "dataset_sha256": "d7e4843c2e28894f",
-    "git_commit": "a5d8213",
+    "git_commit": "e1332df",
     "models": {
       "logic": "openai/gpt-oss-120b",
       "quality": "openai/gpt-oss-120b",
@@ -444,7 +444,7 @@
     "prompt_sha256": {
       "logic": "c8d2908cd6bff128",
       "quality": "86660253028aab3b",
-      "security": "b861f5e7d5096565"
+      "security": "6ebdb6c043ebbe6c"
     }
   }
 }

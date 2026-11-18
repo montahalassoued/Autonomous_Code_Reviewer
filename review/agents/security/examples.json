@@ -74,20 +74,5 @@
         "suggestion": "Allow only http/https, resolve the host and reject private, loopback and link-local addresses (ipaddress.ip_address(ip).is_global), or check it against an allowlist of domains, and set follow_redirects=False so a redirect cannot bypass the check."
       }
     ]
-  },
-  {
-    "about": "md5 used as a cache key, not for security: nothing to report",
-    "diff": [
-      "diff --git a/app/cache/keys.py b/app/cache/keys.py",
-      "--- a/app/cache/keys.py",
-      "+++ b/app/cache/keys.py",
-      "@@ -1,1 +1,5 @@",
-      " import hashlib",
-      "+",
-      "+def page_cache_key(url_path: str, locale: str) -> str:",
-      "+    # Key for the rendered-page cache",
-      "+    return hashlib.md5(f\"{locale}:{url_path}\".encode(), usedforsecurity=False).hexdigest()"
-    ],
-    "answer": []
   }
 ]

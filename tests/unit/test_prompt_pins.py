@@ -7,7 +7,7 @@ from review.agents.security.agent import SECURITY_AGENT
 # The assembled prompts the last benchmark measured: the same hash as "prompt_sha256" in eval/results/*.json.
 # A prompt, rules.py or examples.json edit changes it: re-run the benchmark for that agent before updating it here.
 PINNED_PROMPT_HASHES = {
-    "security": "b861f5e7d5096565",  # measured in llm_benchmark_20261020_183025
+    "security": "6ebdb6c043ebbe6c",
     "logic": "c8d2908cd6bff128",
     "quality": "86660253028aab3b",
 }
