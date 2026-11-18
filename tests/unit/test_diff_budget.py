@@ -1,5 +1,5 @@
-from review.diff_budget import DEFAULT_MAX_DIFF_CHARS, fit_diff, max_diff_chars, split_diff_files
-from review.synthesizer import synthesizer_node
+from review.diff.diff_budget import DEFAULT_MAX_DIFF_CHARS, fit_diff, max_diff_chars, split_diff_files
+from review.pipeline.synthesizer import synthesizer_node
 
 
 def file_diff(path: str, added: str) -> str:

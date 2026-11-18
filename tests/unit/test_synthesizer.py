@@ -1,4 +1,4 @@
-from review.synthesizer import synthesizer_node
+from review.pipeline.synthesizer import synthesizer_node
 
 
 # Builds a minimal valid Finding dict for testing.

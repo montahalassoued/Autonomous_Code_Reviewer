@@ -4,9 +4,9 @@ from review.agents.agent_runner import SEVERITY_RANK, postprocess_findings
 from review.agents.logic.agent import LOGIC_AGENT
 from review.agents.quality.agent import QUALITY_AGENT
 from review.agents.security.agent import SECURITY_AGENT
-from review.diff_line_map import map_diff_lines
-from review.synthesizer import review_label
-from review.state import Finding
+from review.diff.diff_line_map import map_diff_lines
+from review.pipeline.synthesizer import review_label
+from review.pipeline.state import Finding
 
 
 # Bump when a scoring rule changes, so results scored differently are never compared as equals.

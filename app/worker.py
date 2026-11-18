@@ -12,12 +12,12 @@ from app.jobs.models import ReviewJob
 from app.jobs.queue import JobQueue
 from app.repo_checkouts import RepoCheckouts, checkouts_root
 from app.jobs.review_status import SKIP_CLOSED, SKIP_NO_CODE, SKIP_SUPERSEDED, ReviewCost, ReviewStatusStore
-from review.diff_budget import fit_diff, max_diff_chars
-from review.review_metrics import REVIEWS, record_posted_review
-from review.review_tracing import flush_tracing, review_trace
-from review.secret_redactor import environment_secret_values, redact_secrets
-from review.state import initial_state
-from review.synthesizer import unreviewable_markdown
+from review.diff.diff_budget import fit_diff, max_diff_chars
+from review.observability.review_metrics import REVIEWS, record_posted_review
+from review.observability.review_tracing import flush_tracing, review_trace
+from review.safety.secret_redactor import environment_secret_values, redact_secrets
+from review.pipeline.state import initial_state
+from review.pipeline.synthesizer import unreviewable_markdown
 from tools.github_auth import check_github_credentials, git_token, github_installation
 from tools.github_tools import (changed_files_in_diff, get_pr_diff, get_pull_request_head, get_push_diff, post_commit_comment,
                                 upsert_summary_comment)

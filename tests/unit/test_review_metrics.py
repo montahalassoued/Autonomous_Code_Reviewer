@@ -7,9 +7,9 @@ from prometheus_client import REGISTRY
 from app.jobs.models import ReviewJob
 from app.jobs.queue import InMemoryJobQueue
 from app.worker import process_one
-from review.graph import isolate_agent_failure
-from review.llm_client import ReviewLlmClient
-from review.review_metrics import record_posted_review
+from review.pipeline.graph import isolate_agent_failure
+from review.llm.llm_client import ReviewLlmClient
+from review.observability.review_metrics import record_posted_review
 from tests.unit.test_webhook import PR_OPENED_PAYLOAD, make_app, post_event
 
 

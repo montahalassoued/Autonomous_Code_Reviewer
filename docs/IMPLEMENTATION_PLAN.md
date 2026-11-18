@@ -32,8 +32,8 @@ Status (2026-10-18): V1, V2 and V8 were fixed in Phase 0. V3, V4 and V7 disappea
 
 | # | Problem | Where |
 |---|---|---|
-| V1 | A clean PR (no findings) loops back to the agents until the recursion limit, and no comment is posted | `review/graph.py:79-80`, `:161` |
-| V2 | Empty retrieval after 3 attempts loops back to the retriever the same way | `review/graph.py:77-78`, `:90-95` |
+| V1 | A clean PR (no findings) loops back to the agents until the recursion limit, and no comment is posted | `review/pipeline/graph.py:79-80`, `:161` |
+| V2 | Empty retrieval after 3 attempts loops back to the retriever the same way | `review/pipeline/graph.py:77-78`, `:90-95` |
 | V3 | Agents get no code: Chroma stores code only in `documents`, and `retriever.py` reads `metadata["code"]` | `db/chroma.py:78-92`, `rag/hybrid_search.py:173-174`, `review/retriever.py:80` |
 | V4 | The reranker and the judge see only names, and the reranker duplicates the best chunk | `rag/reranker.py:86`, `:151`; `review/retriever.py:100-103` |
 | V5 | Parser: decorators are excluded, nested defs are double-counted, methods aren't class-qualified, `self.x()` calls are ignored | `code_index/ast_parser.py:61-122` |
@@ -52,7 +52,7 @@ Every phase leaves the system working. The fast offline tests plus that phase's 
 Kept for history: the retriever, Chroma and reranker items below refer to code removed since.
 
 **Changes:**
-- **Graph routing** (`review/graph.py`)
+- **Graph routing** (`review/pipeline/graph.py`)
   - Remove the no-op supervisor, so the flow is `START → retriever (loop while score < threshold and attempts < 3) → agents → join_agents → synthesizer → END`.
   - Use `QUALITY_THRESHOLD` and `MAX_RETRIEVAL_ATTEMPTS` from `review/retriever.py` instead of the hardcoded values.
   - Delete the empty stub `agents/supervisor.py`.
@@ -125,7 +125,7 @@ Kept for history: the retriever, Chroma and reranker items below refer to code r
 ### Phase 3: Robust LLM layer, shared runner, 3 agents (M)
 
 **Files:**
-- `review/llm_client.py`:
+- `review/llm/llm_client.py`:
   - timeout
   - retries on 429, 5xx, connection and timeout errors only
   - `content or ""`
@@ -133,7 +133,7 @@ Kept for history: the retriever, Chroma and reranker items below refer to code r
   - call counters
   - a concurrency limit
   - **Langfuse tracing:** one trace per review, with a generation for each LLM call (prompt, output, tokens, latency). It's enabled only when `LANGFUSE_PUBLIC_KEY` is set, and it's a no-op in tests.
-- **Done** as `review/untrusted_input.py`: `wrap_untrusted()` with nonce delimiters for the diff, the context and tool output, the shared rule `85_untrusted_input.md`, and `review/injection_detector.py`, a heuristic that lists suspicious added lines in the review.
+- **Done** as `review/safety/untrusted_input.py`: `wrap_untrusted()` with nonce delimiters for the diff, the context and tool output, the shared rule `85_untrusted_input.md`, and `review/safety/injection_detector.py`, a heuristic that lists suspicious added lines in the review.
 - **Done** (`refactor/three-review-agents`): `review/agents/agent_runner.py` with `AgentSpec(name, prompt_template)` and `run_agent()`, the agents `security`, `logic`, `quality`, strict validation (severity, integer line, non-empty text) with logged drops, `REVIEW_AGENT_MODEL`, and a synthesizer with one section per category. `Finding.agent` is the category, so no separate `category` field was added.
 - Delete the old performance, architecture, testing and documentation agents (done).
 
@@ -182,7 +182,7 @@ Kept for history: the retriever, Chroma and reranker items below refer to code r
 
 **Changes:**
 - The synthesizer returns a `ReviewResult(summary_markdown, inline[], findings, skipped_reason)`. A finding goes inline only if its line is part of the diff.
-- Markdown safety: **done** (`review/output_sanitizer.py`, `review/secret_redactor.py`): escaped HTML, links, images, mentions and references, unbreakable fences, invisible characters, redacted secrets, field caps and a comment budget. Rules kept for this phase: inline comments use the same render helpers, the review `event` is always `COMMENT`, and a `suggestion` block is never built from LLM text.
+- Markdown safety: **done** (`review/safety/output_sanitizer.py`, `review/safety/secret_redactor.py`): escaped HTML, links, images, mentions and references, unbreakable fences, invisible characters, redacted secrets, field caps and a comment budget. Rules kept for this phase: inline comments use the same render helpers, the review `event` is always `COMMENT`, and a `suggestion` block is never built from LLM text.
 - Bot identity: post as a GitHub App (or a machine user), not with the maintainer's token, so the bot's comments never carry owner authority (chat-ops commands, the summary lookup by author).
 - `post_pr_review()`, with `side: "RIGHT"` and a summary-only fallback on a 422 error.
 - `upsert_summary_comment()`: finds its own comment by the `<!-- acr:summary -->` marker and edits it (done).

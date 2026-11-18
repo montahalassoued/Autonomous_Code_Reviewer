@@ -3,7 +3,7 @@ from pathlib import Path
 
 from eval.benchmark.dataset_schema import AGENT_RULES, SEVERITIES, load_agent_cases
 from eval.llm_benchmark import DEFAULT_CASES_PATH
-from review.diff_line_map import map_diff_lines
+from review.diff.diff_line_map import map_diff_lines
 
 AGENTS_DIR = Path(__file__).parents[2] / "review" / "agents"
 MAX_SHARED_WITH_EXAMPLES = 0.5

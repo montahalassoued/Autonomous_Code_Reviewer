@@ -5,9 +5,6 @@ from eval.benchmark.call_cache import CallCache
 from eval.review_eval import run_eval, run_gate
 from eval.review_harness.case_builder import load_review_cases
 from eval.review_harness.eval_gate import compare_to_baseline
-from review.agents.logic import agent as logic_agent
-from review.agents.quality import agent as quality_agent
-from review.agents.security import agent as security_agent
 
 RECORDING = Path("eval/recordings/review_eval_calls.jsonl")
 BASELINE = Path("eval/baselines/review_eval_baseline.json")
@@ -53,15 +50,13 @@ def test_a_new_error_on_a_replayed_case_is_a_regression():
 
 # The real recording through the real graph: undoing the cross-agent merge brings back logic's duplicate of the SQL bug.
 def test_the_gate_catches_a_real_regression_on_the_committed_recording(monkeypatch):
-    for module in (security_agent, logic_agent, quality_agent):
-        monkeypatch.setattr(module, "_build_groq_client", module._build_groq_client)
     cases = [case for case in load_review_cases() if case["id"] == "sec_sql_injection_search"]
     baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
 
     records, _ = run_eval(cases, runs=1, label="gate", cache=CallCache(RECORDING), live_client=None)
     assert run_gate(baseline, records) == 0, "the committed baseline matches the committed code"
 
-    monkeypatch.setattr("review.synthesizer.merge_cross_agent_findings", lambda findings: findings)
+    monkeypatch.setattr("review.pipeline.synthesizer.merge_cross_agent_findings", lambda findings: findings)
     records, _ = run_eval(cases, runs=1, label="gate", cache=CallCache(RECORDING), live_client=None)
     assert run_gate(baseline, records) == 1
     assert compare_to_baseline(baseline, records)["regressions"] == ["sec_sql_injection_search#run1#review: duplicates 0 -> 1"]

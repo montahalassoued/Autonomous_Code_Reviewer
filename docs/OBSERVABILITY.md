@@ -4,8 +4,8 @@ Two complementary views of the reviewer:
 
 | | What it answers | Where |
 |---|---|---|
-| **Metrics** (Prometheus + Grafana) | How many, how fast, how often it fails: reviews per hour, LLM latency, tokens, retries | `review/review_metrics.py`, `/metrics`, `infra/monitoring/` |
-| **Traces** (Langfuse) | What happened in one review: every agent, LLM call and tool call, with inputs and outputs | `review/review_tracing.py` (on when the Langfuse keys are set) |
+| **Metrics** (Prometheus + Grafana) | How many, how fast, how often it fails: reviews per hour, LLM latency, tokens, retries | `review/observability/review_metrics.py`, `/metrics`, `infra/monitoring/` |
+| **Traces** (Langfuse) | What happened in one review: every agent, LLM call and tool call, with inputs and outputs | `review/observability/review_tracing.py` (on when the Langfuse keys are set) |
 
 ## The metrics
 

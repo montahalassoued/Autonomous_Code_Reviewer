@@ -4,8 +4,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Literal, get_args
 
-from review.secret_redactor import redact_for_llm
-from review.untrusted_input import TOOL_OUTPUT_LABEL, wrap_untrusted
+from review.safety.secret_redactor import redact_for_llm
+from review.safety.untrusted_input import TOOL_OUTPUT_LABEL, wrap_untrusted
 
 
 logger = logging.getLogger(__name__)

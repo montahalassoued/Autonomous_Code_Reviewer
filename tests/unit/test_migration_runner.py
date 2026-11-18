@@ -3,7 +3,7 @@ from contextlib import contextmanager
 import pytest
 
 from db.migration_runner import MIGRATION_LOCK_ID, MIGRATIONS_DIR, apply_migrations, list_migrations
-from review.state import Finding
+from review.pipeline.state import Finding
 
 
 # Records every statement; SELECT version returns the versions marked as already applied.

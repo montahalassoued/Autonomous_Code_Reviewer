@@ -7,8 +7,8 @@ import groq
 import httpx
 import pytest
 
-from review import llm_client
-from review.llm_client import ReviewLlmClient, build_review_llm_client, is_retryable_llm_error
+from review.llm import llm_client
+from review.llm.llm_client import ReviewLlmClient, build_review_llm_client, is_retryable_llm_error
 
 
 # An error shaped like a Groq APIStatusError.

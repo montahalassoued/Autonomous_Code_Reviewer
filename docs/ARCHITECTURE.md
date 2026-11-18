@@ -16,8 +16,8 @@ The diff is the input under review. **Context** is what the agents need from the
 | Worker | Runs one review at a time, then updates the index on pushes to `main` | `app/worker.py` |
 | Code index | Postgres: a derived, structural map of `main` (symbols, edges, reviews, findings). Git stays the source of truth | `db/` (schema + migration runner; the worker writes `reviews`, the indexer CLI run by hand writes `repos`, `files`, `symbols`, `edges` and `unresolved_calls`) |
 | Indexer | tree-sitter parse, symbol extraction, call resolution, test linking. No LLM | `code_index/` (`symbol_extractor`, `call_resolver`, `code_indexer`, `index_writer`) |
-| Analysis | Triage, symbol diff, context builder | `analysis/` (planned) |
-| Review graph | LangGraph: build_context → optional context subagent → 3 agents → synthesizer | `review/` (`review/agents/` for the 3 agents) |
+| Analysis | Triage, symbol diff, context builder | `review/context/` and `review/diff/` |
+| Review graph | LangGraph: build_context → optional context subagent → 3 agents → synthesizer | `review/pipeline/` (`review/agents/` for the 3 agents) |
 | GitHub client | Diffs, PR metadata, inline review, summary upsert, commit comments | `tools/github_tools.py` |
 
 ## Flow
@@ -144,7 +144,7 @@ Long symbols are truncated to signature + first lines + the call site. Each bloc
 
 ## Observability
 
-`reviews` stores per-review LLM calls, tokens and latency (built), so cost is queryable without a tracing backend. Langfuse tracing is built (`review/review_tracing.py`): one trace per review (agents, LLM calls with tokens and latency, tool calls, and whether it was posted or skipped), secret-masked, on only when the keys are set.
+`reviews` stores per-review LLM calls, tokens and latency (built), so cost is queryable without a tracing backend. Langfuse tracing is built (`review/observability/review_tracing.py`): one trace per review (agents, LLM calls with tokens and latency, tool calls, and whether it was posted or skipped), secret-masked, on only when the keys are set.
 
 ## Open points: proposed resolutions
 

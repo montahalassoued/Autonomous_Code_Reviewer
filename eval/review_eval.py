@@ -22,9 +22,9 @@ from review.agents.agent_runner import agent_model, build_groq_client, fallback_
 from review.agents.logic import agent as logic_agent
 from review.agents.quality import agent as quality_agent
 from review.agents.security import agent as security_agent
-from review.diff_budget import fit_diff, max_diff_chars
-from review.graph import REVIEW_AGENTS, ReviewAgentsUnavailable, build_graph
-from review.state import initial_state
+from review.diff.diff_budget import fit_diff, max_diff_chars
+from review.pipeline.graph import REVIEW_AGENTS, ReviewAgentsUnavailable, build_graph
+from review.pipeline.state import initial_state
 from tools.github_tools import changed_files_in_diff
 
 
@@ -57,25 +57,31 @@ def run_eval(cases: list[dict], runs: int, label: str, cache: CallCache,
              live_client: Callable[[], object] | None) -> tuple[list[dict], dict]:
     with contextlib.redirect_stdout(io.StringIO()):  # ingestion prints one line per parsed file
         compiled_graph = build_graph(ingest_repository(str(FIXTURE_REPO)), str(FIXTURE_REPO))
-    records, totals, stopped = [], {"recorded_calls": 0, "live_calls": 0}, None
-    for run in range(1, runs + 1):
-        client = RecordedGroq(cache, run, live_client)
-        use_client(client)
-        for case in cases:
-            print(f"run {run}/{runs} {case['id']}...", flush=True)
-            missing_before = client.missing_calls
-            case_records = run_case(compiled_graph, case, run, label)
-            # An unrecorded call in --offline mode means the requests changed: the case cannot be replayed, not a regression.
-            stale = client.missing_calls > missing_before
-            records += [{**record, "stale": stale} for record in case_records]
-            if client.exhausted_models:
-                stopped = f"daily quota spent for {', '.join(sorted(client.exhausted_models))} at run {run}, case {case['id']}"
+    modules = (security_agent, logic_agent, quality_agent)
+    original_builders = {module: module._build_groq_client for module in modules}
+    try:
+        records, totals, stopped = [], {"recorded_calls": 0, "live_calls": 0}, None
+        for run in range(1, runs + 1):
+            client = RecordedGroq(cache, run, live_client)
+            use_client(client)
+            for case in cases:
+                print(f"run {run}/{runs} {case['id']}...", flush=True)
+                missing_before = client.missing_calls
+                case_records = run_case(compiled_graph, case, run, label)
+                # An unrecorded call in --offline mode means the requests changed: the case cannot be replayed, not a regression.
+                stale = client.missing_calls > missing_before
+                records += [{**record, "stale": stale} for record in case_records]
+                if client.exhausted_models:
+                    stopped = f"daily quota spent for {', '.join(sorted(client.exhausted_models))} at run {run}, case {case['id']}"
+                    break
+            totals["recorded_calls"] += client.recorded_calls
+            totals["live_calls"] += client.live_calls
+            if stopped:
                 break
-        totals["recorded_calls"] += client.recorded_calls
-        totals["live_calls"] += client.live_calls
-        if stopped:
-            break
-    return records, {**totals, "stopped": stopped}
+        return records, {**totals, "stopped": stopped}
+    finally:
+        for module, builder in original_builders.items():
+            module._build_groq_client = builder
 
 
 def _parse_args() -> argparse.Namespace:

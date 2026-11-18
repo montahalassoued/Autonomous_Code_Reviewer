@@ -21,9 +21,9 @@ from eval.benchmark.report import format_markdown
 from eval.benchmark.scoring import AGENT_SPECS, SCORER_VERSION, score_case
 from review.agents.agent_runner import AGENT_MAX_OUTPUT_TOKENS, AGENT_TEMPERATURE
 from review.agents.prompt_assembler import fill_prompt
-from review.llm_client import (MAX_PROVIDER_WAIT_S, QUOTA_EXHAUSTED, build_provider_client, is_quota_exhausted,
+from review.llm.llm_client import (MAX_PROVIDER_WAIT_S, QUOTA_EXHAUSTED, build_provider_client, is_quota_exhausted,
                                is_request_too_large, provider_retry_delay_s, split_model)
-from review.untrusted_input import DIFF_LABEL, wrap_untrusted
+from review.safety.untrusted_input import DIFF_LABEL, wrap_untrusted
 
 
 EVAL_DIR = Path(__file__).parent

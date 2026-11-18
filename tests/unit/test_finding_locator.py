@@ -1,5 +1,5 @@
-from review.diff_line_map import map_diff_lines
-from review.finding_locator import locate_findings
+from review.diff.diff_line_map import map_diff_lines
+from review.findings.finding_locator import locate_findings
 
 DIFF = "\n".join([
     "diff --git a/app/users.py b/app/users.py", "--- a/app/users.py", "+++ b/app/users.py", "@@ -10,3 +10,7 @@",
@@ -26,7 +26,7 @@ def test_a_path_written_differently_is_matched_to_the_diff_file():
 
 def test_an_unknown_or_ambiguous_path_is_kept_as_written():
     paths = {"app/users.py", "billing/users.py"}
-    from review.finding_locator import diff_path
+    from review.findings.finding_locator import diff_path
 
     assert diff_path("users.py", paths) == "users.py", "a bare file name is not enough"
     assert diff_path("lib/users.py", {"src/lib/users.py", "test/lib/users.py"}) == "lib/users.py"

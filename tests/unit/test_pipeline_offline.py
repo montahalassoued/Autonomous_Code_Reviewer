@@ -5,7 +5,7 @@ import pytest
 from code_index.ast_parser import parse_file
 from code_index.knowledge_graph import build_knowledge_graph
 from review.agents.agent_runner import EMPTY_CONTEXT_SUMMARY
-from review.graph import REVIEW_AGENTS, ReviewAgentsUnavailable, build_graph
+from review.pipeline.graph import REVIEW_AGENTS, ReviewAgentsUnavailable, build_graph
 
 
 AUTH_PATH = "auth/service.py"
@@ -177,7 +177,7 @@ def test_one_failing_agent_gives_a_partial_review(monkeypatch):
 
 def test_a_failed_agent_still_counts_the_calls_it_spent():
     from review.agents.agent_runner import AgentFailed, LlmUsage
-    from review.graph import isolate_agent_failure
+    from review.pipeline.graph import isolate_agent_failure
 
     def fails_after_two_calls(state):
         raise AgentFailed("logic", LlmUsage(calls=2, tokens_in=9000, tokens_out=300)) from RuntimeError("Groq 503")

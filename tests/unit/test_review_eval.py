@@ -12,10 +12,10 @@ from eval.review_harness.review_report import format_review_markdown, review_cos
 from review.agents.logic import agent as logic_agent
 from review.agents.quality import agent as quality_agent
 from review.agents.security import agent as security_agent
-from review.diff_line_map import map_diff_lines
-from review.graph import REVIEW_AGENTS
-from review.llm_client import is_tool_use_failed
-from review.untrusted_input import wrap_untrusted
+from review.diff.diff_line_map import map_diff_lines
+from review.pipeline.graph import REVIEW_AGENTS
+from review.llm.llm_client import is_tool_use_failed
+from review.safety.untrusted_input import wrap_untrusted
 
 SQL_FINDING = {
     "severity": "CRITICAL", "rule_id": "sql_injection", "confidence": "high", "file_path": "shop/users.py", "line_number": 3,

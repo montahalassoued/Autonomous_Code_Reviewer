@@ -1,9 +1,9 @@
-from review.diff_line_map import map_diff_lines
-from review.finding_merger import merge_cross_agent_findings
-from review.injection_detector import detect_injection
-from review.output_sanitizer import (COMMENT_BUDGET_CHARS, code_block, escape_markdown_text,
+from review.diff.diff_line_map import map_diff_lines
+from review.findings.finding_merger import merge_cross_agent_findings
+from review.safety.injection_detector import detect_injection
+from review.safety.output_sanitizer import (COMMENT_BUDGET_CHARS, code_block, escape_markdown_text,
                                      escape_markdown_with_code_blocks, inline_code)
-from review.state import ReviewState, Finding
+from review.pipeline.state import ReviewState, Finding
 
 
 # Each changed file and the new-side lines a comment may point at (empty when the diff shows none, e.g. a binary file).
@@ -42,7 +42,7 @@ SEVERITY_EMOJI = {
 }
 
 # Render order and headings of the review categories. The keys are the
-# agent names in review/graph.py's REVIEW_AGENTS.
+# agent names in review/pipeline/graph.py's REVIEW_AGENTS.
 CATEGORY_TITLES = {
     "security": "🔒 Security",
     "logic": "🧠 Logic",

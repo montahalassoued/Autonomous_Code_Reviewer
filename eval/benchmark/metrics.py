@@ -1,6 +1,6 @@
 import statistics
 
-from review.llm_client import is_request_too_large
+from review.llm.llm_client import is_request_too_large
 
 CUT_OFF_REASONS = ("length", "MAX_TOKENS")
 

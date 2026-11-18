@@ -2,7 +2,7 @@ from typing import TypedDict, Annotated, Literal
 import operator
 
 from review.agents.tools.tool_definition import ToolContext
-from review.secret_redactor import redact_for_llm
+from review.safety.secret_redactor import redact_for_llm
 
 
 # A single issue detected by an agent in the analyzed code.
@@ -45,11 +45,11 @@ class ReviewState(TypedDict):
     tokens_in: Annotated[int, operator.add]
     tokens_out: Annotated[int, operator.add]
 
-    # Final output - populated by review/synthesizer.py: the findings it posts (after the cross-agent merge) and the comment
+    # Final output - populated by review/pipeline/synthesizer.py: the findings it posts (after the cross-agent merge) and the comment
     posted_findings: list[Finding]
     final_review_markdown: str
 
-    # Where this review's Langfuse trace hangs (review/review_tracing.py); None when tracing is off
+    # Where this review's Langfuse trace hangs (review/observability/review_tracing.py); None when tracing is off
     trace_context: dict[str, str] | None
     # The reviewed repo at the reviewed commit, for the agents' tools; set by the worker per job (None: the graph's own)
     tool_context: ToolContext | None

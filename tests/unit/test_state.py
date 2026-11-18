@@ -1,5 +1,5 @@
 import operator
-from review.state import ReviewState, Finding
+from review.pipeline.state import ReviewState, Finding
 
 
 # A well-formed Finding must match the expected structure exactly.
@@ -77,7 +77,7 @@ if __name__ == "__main__":
 
 
 def test_the_initial_state_holds_the_diff_with_tokens_redacted():
-    from review.state import initial_state
+    from review.pipeline.state import initial_state
 
     diff = '+++ b/app/x.py\n@@ -0,0 +1 @@\n+TOKEN = "ghp_' + "a" * 36 + '"\n'
     state = initial_state(1, "o/r", diff, ["app/x.py"], [])

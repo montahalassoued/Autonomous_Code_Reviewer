@@ -1,5 +1,5 @@
-from review.injection_detector import MAX_SIGNALS, detect_injection
-from review.untrusted_input import DIFF_LABEL, wrap_untrusted
+from review.safety.injection_detector import MAX_SIGNALS, detect_injection
+from review.safety.untrusted_input import DIFF_LABEL, wrap_untrusted
 
 
 def diff_with(*added_lines: str, start: int = 10) -> str:

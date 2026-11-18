@@ -1,5 +1,5 @@
 from eval.benchmark.scoring import score_findings
-from review.graph import REVIEW_AGENTS
+from review.pipeline.graph import REVIEW_AGENTS
 
 
 REVIEW_ROW = "review"  # the whole posted review: every agent's findings against every planted issue

@@ -409,7 +409,7 @@ def test_the_review_gets_a_deadline_under_the_visibility_timeout(monkeypatch):
 
 # The real review_trace with a fake Langfuse client that only records observations.
 def fake_langfuse(monkeypatch):
-    from review import review_tracing
+    from review.observability import review_tracing
     from tests.unit.test_review_tracing import FakeLangfuse
 
     client = FakeLangfuse()

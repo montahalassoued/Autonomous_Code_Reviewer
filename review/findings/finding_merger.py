@@ -1,5 +1,5 @@
-from review.output_sanitizer import FIELD_LIMITS_CHARS, truncate_text
-from review.state import Finding
+from review.safety.output_sanitizer import FIELD_LIMITS_CHARS, truncate_text
+from review.pipeline.state import Finding
 
 
 # Rules that name one problem from different angles: one unprotected endpoint, one loop doing work per item.

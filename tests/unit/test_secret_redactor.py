@@ -2,7 +2,7 @@ import pytest
 
 import os
 
-from review.secret_redactor import has_secret, redact_for_llm, redact_secrets
+from review.safety.secret_redactor import has_secret, redact_for_llm, redact_secrets
 
 
 # Built at runtime so secret scanners never flag the test file itself.

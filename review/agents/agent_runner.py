@@ -5,14 +5,14 @@ from dataclasses import dataclass
 
 from review.agents.prompt_assembler import OTHER_RULE_ID, fill_prompt
 from review.agents.tools.tool_definition import Tool, ToolContext, execute_tool_call
-from review.finding_locator import locate_findings
-from review.finding_merger import merge_duplicate_findings
-from review.llm_client import ReviewLlmClient, build_review_llm_client, is_tool_use_failed, llm_deadline
-from review.output_sanitizer import sanitize_finding
-from review.review_tracing import TraceContext, record_llm_response, traced_step
-from review.secret_redactor import environment_secret_values, redact_secrets
-from review.untrusted_input import CONTEXT_LABEL, DIFF_LABEL, wrap_untrusted
-from review.state import ReviewState, Finding
+from review.findings.finding_locator import locate_findings
+from review.findings.finding_merger import merge_duplicate_findings
+from review.llm.llm_client import ReviewLlmClient, build_review_llm_client, is_tool_use_failed, llm_deadline
+from review.safety.output_sanitizer import sanitize_finding
+from review.observability.review_tracing import TraceContext, record_llm_response, traced_step
+from review.safety.secret_redactor import environment_secret_values, redact_secrets
+from review.safety.untrusted_input import CONTEXT_LABEL, DIFF_LABEL, wrap_untrusted
+from review.pipeline.state import ReviewState, Finding
 
 
 logger = logging.getLogger(__name__)
@@ -75,7 +75,7 @@ def _is_rate_limited(exc: Exception) -> bool:
     return getattr(exc, "status_code", None) == 429
 
 
-# The agents' Groq client: timeout, retries and a concurrency limit live in review/llm_client.py.
+# The agents' Groq client: timeout, retries and a concurrency limit live in review/llm/llm_client.py.
 def build_groq_client() -> ReviewLlmClient:
     return build_review_llm_client()
 

@@ -4,7 +4,7 @@ import threading
 from contextlib import ExitStack, contextmanager
 from typing import Any, Callable, Iterator
 
-from review.secret_redactor import environment_secret_values, redact_secrets
+from review.safety.secret_redactor import environment_secret_values, redact_secrets
 
 
 logger = logging.getLogger(__name__)

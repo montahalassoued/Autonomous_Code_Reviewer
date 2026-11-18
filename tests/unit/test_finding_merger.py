@@ -1,4 +1,4 @@
-from review.finding_merger import merge_cross_agent_findings, merge_duplicate_findings
+from review.findings.finding_merger import merge_cross_agent_findings, merge_duplicate_findings
 
 
 def finding(**overrides) -> dict:

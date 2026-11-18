@@ -1,6 +1,6 @@
 # Serving a model yourself
 
-The review agents call models through `review/llm_client.py`, the LLM gateway. A model named `provider:model` goes to that provider:
+The review agents call models through `review/llm/llm_client.py`, the LLM gateway. A model named `provider:model` goes to that provider:
 
 | Model in `.env` | Where the call goes |
 |---|---|

@@ -1,7 +1,7 @@
 import re
 
-from review.diff_line_map import map_diff_lines
-from review.state import Finding
+from review.diff.diff_line_map import map_diff_lines
+from review.pipeline.state import Finding
 
 
 # A quoted fragment shorter than this ("return x", "}") matches too many lines to locate anything.

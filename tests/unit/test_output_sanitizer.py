@@ -1,4 +1,4 @@
-from review.output_sanitizer import (
+from review.safety.output_sanitizer import (
     FIELD_LIMITS_CHARS,
     MAX_COMMENT_CHARS,
     OVERSIZED_COMMENT,

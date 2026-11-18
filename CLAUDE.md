@@ -26,7 +26,7 @@ These rules override any skill or subagent instruction that says otherwise.
 
 ```text
 app/        api/ (HTTP routers) · jobs/ (queue, dedupe, trigger policy) · main.py (API) · worker.py · bootstrap.py · repo_checkouts.py (the job's repo at its commit)
-review/     graph.py (LangGraph orchestrator) · state.py · synthesizer.py · llm_client.py (Groq calls: timeout, retries, concurrency limit, review deadline) · review_tracing.py (Langfuse) · untrusted_input.py + injection_detector.py (prompt-injection defenses) · output_sanitizer.py + secret_redactor.py (what may be posted) · finding_locator.py (line from the quoted evidence) · finding_merger.py (one finding per problem) · agents/ (agent_runner.py, prompt_assembler.py, prompts/ shared, tools/ shared, one folder per agent: security/ logic/ quality/ with agent.py, prompts/*.md, rules.py, examples.json, tools/ (toolset.py + one file per own tool))
+review/     context/ (context_builder.py and future context selection/measurement) · diff/ (diff_budget.py, diff_line_map.py) · findings/ (finding_locator.py, finding_merger.py) · safety/ (injection_detector.py, output_sanitizer.py, secret_redactor.py, untrusted_input.py) · observability/ (review_metrics.py, review_tracing.py) · pipeline/ (graph.py, state.py, synthesizer.py) · llm/ (llm_client.py) · agents/ (agent_runner.py, prompt_assembler.py, prompts/ shared, tools/ shared, one folder per agent: security/ logic/ quality/ with agent.py, prompts/*.md, rules.py, examples.json, tools/ (toolset.py + one file per own tool))
 code_index/        Postgres indexer: file_classifier · symbol_extractor · call_resolver · code_indexer (CLI) · index_writer; worker path today: ast_parser · knowledge_graph · ingestion (NetworkX graph built at worker start with call edges from call_resolver, read by the agent tools until they use Postgres)
 tools/      external service clients (GitHub: github_tools.py, github_auth.py for App or token credentials)       db/      postgres.py · migration_runner.py · migrations/*.sql
 eval/       llm_benchmark.py (CLI) · benchmark/ (dataset schema, scoring, metrics, report, call cache) · review_eval.py (CLI) · review_harness/ (case builder, recorded client, review scoring and report) · fixtures/review_repo/ · dataset/ · results/   infra/   Azure setup · gateway/ (Nginx reverse proxy in front of the API in compose)
@@ -37,13 +37,13 @@ docs/       IMPLEMENTATION_PLAN, CI, SETUP, DECISIONS, ...
 ## Pipeline (current code)
 
 ```text
-GitHub App webhook (push, pull_request) → app/api/webhook.py (verify, trigger policy, dedupe, enqueue) → Azure Storage Queue → app/worker.py → review/graph.py (LangGraph)
+GitHub App webhook (push, pull_request) → app/api/webhook.py (verify, trigger policy, dedupe, enqueue) → Azure Storage Queue → app/worker.py → review/pipeline/graph.py (LangGraph)
   START → security | logic | quality  (parallel, one shared runner: review/agents/agent_runner.py, bounded read-only tools)
         → join_agents (barrier) → synthesizer → END   (forward-only: always terminates)
   then app/worker.py re-checks a PR's head and upserts its summary comment, or comments on the pushed commit (tools/github_tools.py)
 ```
 
-- **Shared state:** `review/state.py` holds `ReviewState`. `findings` and `failed_agents` use an `operator.add` reducer so parallel agents don't overwrite each other. An agent that raises is caught in `review/graph.py` (partial review naming its category); if all three fail, `join_agents` raises so the job is retried. `review_context` is empty until the Phase 4 context builder fills it; the prompt then tells the agents to use their tools.
+- **Shared state:** `review/pipeline/state.py` holds `ReviewState`. `findings` and `failed_agents` use an `operator.add` reducer so parallel agents don't overwrite each other. An agent that raises is caught in `review/pipeline/graph.py` (partial review naming its category); if all three fail, `join_agents` raises so the job is retried. `review_context` is empty until the Phase 4 context builder fills it; the prompt then tells the agents to use their tools.
 - **Startup:** the API (`app/main.py`) only creates the job queue (`JOBS_BACKEND=memory|azure`) and the dedupe store (`DEDUPE_BACKEND=memory|postgres`; postgres applies the SQL migrations in `db/migrations/` first and dedupes on the `reviews` table). The worker (`python -m app.worker`) compiles the graph once (`app/bootstrap.py`); per job, `app/repo_checkouts.py` checks out the event's repo at the reviewed commit and parses it into a call graph for the agents' tools (no LLM call, a few cached). Pull requests are reviewed on open/synchronize; pushes of code to a branch too, posted as a commit comment. Per job it records the `reviews` lifecycle (`running` → `posted` | `skipped` | `failed`, `app/jobs/review_status.py`, same backend as the dedupe) and checks a PR's head before reviewing and before posting, so a closed PR or an older commit is `skipped`, never posted.
 - **No web UI:** reviews are triggered only by the GitHub webhook. The Streamlit dashboard was removed.
 
@@ -74,7 +74,7 @@ Copy `.env.example` to `.env`. You need `GROQ_API_KEY`, `GITHUB_WEBHOOK_SECRET`,
 
 ## Gotchas
 
-- The routing functions in `review/graph.py` return real node names. `add_conditional_edges` must **not** get a mapping dict when fanning out to a list.
+- The routing functions in `review/pipeline/graph.py` return real node names. `add_conditional_edges` must **not** get a mapping dict when fanning out to a list.
 - The graph is forward-only. Domain agents point to `join_agents`, which goes straight to `synthesizer`. Never add an edge back to the agents after `join_agents`, because the old supervisor loop never terminated on clean PRs.
 - Call-graph node ids are `file::Class.method` (`_node_id` in `code_index/knowledge_graph.py`), with a `#2` suffix from `code_index/ast_parser.py` for duplicate names. Never build ids by hand.
 - Implementation roadmap: `docs/IMPLEMENTATION_PLAN.md` (Phase 0 is done). What is built today: `docs/PROGRESS.md`.

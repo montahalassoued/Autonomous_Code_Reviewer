@@ -3,7 +3,7 @@ import statistics
 from eval.benchmark.metrics import aggregate
 from eval.benchmark.report import _cell, _failures, _table
 from eval.review_harness.review_scoring import REVIEW_ROW
-from review.graph import REVIEW_AGENTS
+from review.pipeline.graph import REVIEW_AGENTS
 
 
 QUALITY_COLUMNS = (

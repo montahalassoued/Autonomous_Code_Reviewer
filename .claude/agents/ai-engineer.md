@@ -41,7 +41,7 @@ Target:       Postgres index of main → deterministic context builder fills rev
 |---|---|---|
 | Prompt injection: the raw diff goes into the prompt with no delimiters; only tool outputs are nonce-wrapped | `review/agents/prompts/90_review_input.md`, `agent_runner.py` | A PR can suppress findings or plant fake ones |
 | No retry or backoff around the agents' Groq calls; one agent failing fails the whole review | `agent_runner.py` `_ask_model` | A 429 from 3 parallel agents loses the review and retries it up to 3 times |
-| LLM text is posted raw and unbounded | `review/synthesizer.py`, `tools/github_tools.py` | Mentions, links or broken Markdown in a public comment; a 422 over 65,536 chars |
+| LLM text is posted raw and unbounded | `review/pipeline/synthesizer.py`, `tools/github_tools.py` | Mentions, links or broken Markdown in a public comment; a 422 over 65,536 chars |
 | `file_path` / `line_number` are not checked against the diff | `agent_runner.py` `to_finding` | Invented locations are posted; blocks the inline review |
 | The tools read `main` cloned at worker start, not the PR head | `app/bootstrap.py`, `review/agents/tools/` | Files added by the PR are missing; line numbers can differ |
 | Call resolution by bare name creates false edges | `code_index/knowledge_graph.py` | `find_callers` can show functions that don't really call the target |
@@ -49,7 +49,7 @@ Target:       Postgres index of main → deterministic context builder fills rev
 
 ## When invoked
 
-1. Read the files relevant to the task (see the tables above). Always read `review/state.py` and `review/graph.py` for the data contracts and routing.
+1. Read the files relevant to the task (see the tables above). Always read `review/pipeline/state.py` and `review/pipeline/graph.py` for the data contracts and routing.
 2. Verify the related known problems in the current code.
 3. Propose changes, prioritizing correctness first, then robustness, then quality, then cost. Explain the trade-offs before asking.
 4. Implement the change with offline unit tests (mock the LLM clients, see the `write-tests` skill). For quality changes, set up a before/after measurement with the `run-eval` skill.

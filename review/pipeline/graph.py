@@ -4,17 +4,17 @@ from typing import Callable
 
 from langgraph.graph import StateGraph, START, END
 from review.agents.agent_runner import AgentFailed, LlmUsage
-from review.review_metrics import AGENT_FAILURES
+from review.observability.review_metrics import AGENT_FAILURES
 from review.agents.tools.tool_definition import ToolContext
-from review.state import ReviewState
+from review.pipeline.state import ReviewState
 from review.agents.security.agent import security_node
 from review.agents.logic.agent import logic_node
 from review.agents.quality.agent import quality_node
-from review.synthesizer import synthesizer_node
+from review.pipeline.synthesizer import synthesizer_node
 
 
 # The review categories: each is a node name, an agent module and the
-# `agent` field of its findings. review/synthesizer.py renders them in this order.
+# `agent` field of its findings. review/pipeline/synthesizer.py renders them in this order.
 REVIEW_AGENTS = ["security", "logic", "quality"]
 
 logger = logging.getLogger(__name__)

@@ -12,7 +12,7 @@ import openai
 from groq import Groq
 from openai import OpenAI
 
-from review.review_metrics import LLM_CALLS, LLM_RETRIES, error_reason, record_llm_success
+from review.observability.review_metrics import LLM_CALLS, LLM_RETRIES, error_reason, record_llm_success
 
 
 logger = logging.getLogger(__name__)

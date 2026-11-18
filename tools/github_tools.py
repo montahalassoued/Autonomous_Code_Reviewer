@@ -4,7 +4,7 @@ from github import Github
 
 from tools.github_auth import bot_login, github_client
 
-from review.output_sanitizer import fit_comment
+from review.safety.output_sanitizer import fit_comment
 
 
 # Hidden HTML comment that tags the bot's summary so a retry can find and edit it.

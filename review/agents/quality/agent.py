@@ -5,7 +5,7 @@ from review.agents.prompt_assembler import assemble_prompt
 from review.agents.quality.rules import QUALITY_RULES
 from review.agents.quality.tools.toolset import QUALITY_TOOLS
 from review.agents.tools.tool_definition import ToolContext
-from review.state import ReviewState
+from review.pipeline.state import ReviewState
 
 
 AGENT_DIR = Path(__file__).parent

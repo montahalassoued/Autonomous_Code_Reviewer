@@ -4,10 +4,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from review import review_tracing
+from review.observability import review_tracing
 from review.agents.agent_runner import run_agent
 from review.agents.security.agent import SECURITY_AGENT
-from review.review_tracing import is_tracing_configured, mask_secrets, review_trace, traced_step
+from review.observability.review_tracing import is_tracing_configured, mask_secrets, review_trace, traced_step
 
 
 FINDING = {"severity": "HIGH", "file_path": "app/x.py", "line_number": 1, "title": "SQL injection",

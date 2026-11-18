@@ -1,4 +1,4 @@
-from review.diff_line_map import map_diff_lines
+from review.diff.diff_line_map import map_diff_lines
 
 
 DIFF = """diff --git a/app/x.py b/app/x.py

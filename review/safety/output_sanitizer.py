@@ -2,8 +2,8 @@ import html
 import re
 import unicodedata
 
-from review.secret_redactor import redact_secrets
-from review.state import Finding
+from review.safety.secret_redactor import redact_secrets
+from review.pipeline.state import Finding
 
 
 MAX_COMMENT_CHARS = 65_536  # GitHub rejects longer comment bodies with a 422
@@ -36,7 +36,7 @@ def _is_invisible(char: str) -> bool:
 
 
 def _normalize_newlines(text: str) -> str:
-    return text.replace("\r\n", "\n").replace("\r", "\n").replace(" ", "\n").replace(" ", "\n")
+    return text.replace("\r\n", "\n").replace("\r", "\n").replace("\u2028", "\n").replace("\u2029", "\n")
 
 
 # Drops bidi controls, zero-width and tag characters (Trojan Source, hidden instructions, regex evasion).
