@@ -10,6 +10,8 @@ from typing import Callable
 
 from dotenv import load_dotenv
 
+from code_index.code_indexer import build_index
+from code_index.postgres_context import InMemoryCodeIndex
 from eval.benchmark.call_cache import CallCache
 from eval.llm_benchmark import provenance
 from eval.review_harness.eval_gate import compare_to_baseline, format_gate_report, write_baseline
@@ -17,7 +19,6 @@ from eval.review_harness.case_builder import FIXTURE_REPO, REVIEW_CASES, load_re
 from eval.review_harness.recorded_client import RecordedGroq
 from eval.review_harness.review_report import format_review_markdown, summarize_review_records
 from eval.review_harness.review_scoring import failed_review, score_review
-from code_index.ingestion import ingest_repository
 from review.agents.agent_runner import agent_model, build_groq_client, fallback_agent_model
 from review.agents.logic import agent as logic_agent
 from review.agents.quality import agent as quality_agent
@@ -54,9 +55,11 @@ def run_case(compiled_graph, case: dict, run: int, label: str) -> list[dict]:
 # Every case through the production graph, run after run; a spent daily quota stops it with what is done saved.
 # live_client=None replays recorded calls only (--offline).
 def run_eval(cases: list[dict], runs: int, label: str, cache: CallCache,
-             live_client: Callable[[], object] | None) -> tuple[list[dict], dict]:
-    with contextlib.redirect_stdout(io.StringIO()):  # ingestion prints one line per parsed file
-        compiled_graph = build_graph(ingest_repository(str(FIXTURE_REPO)), str(FIXTURE_REPO))
+             live_client: Callable[[], object] | None, include_context: bool = True) -> tuple[list[dict], dict]:
+    with contextlib.redirect_stdout(io.StringIO()):
+        from code_index.code_indexer import build_index
+        code_index = InMemoryCodeIndex(build_index(str(FIXTURE_REPO)))
+    compiled_graph = build_graph(code_index, str(FIXTURE_REPO), include_context)
     modules = (security_agent, logic_agent, quality_agent)
     original_builders = {module: module._build_groq_client for module in modules}
     try:
@@ -91,6 +94,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--only", help="comma-separated case ids")
     parser.add_argument("--offline", action="store_true", help="replay recorded calls only; an unrecorded call fails its agent")
+    parser.add_argument("--no-context", action="store_true", help="run the complete review pipeline without prepared repository context")
     parser.add_argument("--cache", type=Path, default=DEFAULT_CACHE_PATH)
     parser.add_argument("--results-dir", type=Path, default=DEFAULT_RESULTS_DIR)
     parser.add_argument("--baseline", type=Path, help="compare with this baseline; exit 1 if any case got worse (the CI gate)")
@@ -106,10 +110,12 @@ def main() -> None:
         wanted = set(arguments.only.split(","))
         cases = [case for case in cases if case["id"] in wanted]
     records, totals = run_eval(cases, arguments.runs, arguments.label, CallCache(arguments.cache),
-                               None if arguments.offline else build_groq_client)
+                               None if arguments.offline else build_groq_client,
+                               include_context=not arguments.no_context)
 
     settings = {
         "label": arguments.label, "mode": arguments.mode, "runs": arguments.runs, "cases": len(cases),
+        "context": "none" if arguments.no_context else "structural",
         "models": {agent: agent_model(agent) for agent in REVIEW_AGENTS}, "fallback_model": fallback_agent_model(),
         **totals, **provenance(REVIEW_CASES),
     }

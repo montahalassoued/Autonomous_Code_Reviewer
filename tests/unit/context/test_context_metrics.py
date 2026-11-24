@@ -1,7 +1,7 @@
 from review.context.context_builder import build_context
 from review.context.context_metrics import context_block_key, measure_context
-from code_index.ast_parser import parse_file
-from code_index.knowledge_graph import build_knowledge_graph
+from code_index.code_indexer import build_index
+from code_index.postgres_context import InMemoryCodeIndex
 from eval.context_quality import evaluate_golden_case
 from eval.review_harness.case_builder import load_review_cases
 
@@ -31,9 +31,9 @@ DIFF = """diff --git a/users.py b/users.py
 """
 
 
-def test_context_metrics_report_precision_recall_and_duplicates():
-    graph = build_knowledge_graph(parse_file("users.py", SOURCE))
-    result = build_context(graph, DIFF)
+def test_context_metrics_report_precision_recall_and_duplicates(tmp_path):
+    (tmp_path / "users.py").write_text(SOURCE, encoding="utf-8")
+    result = build_context(InMemoryCodeIndex(build_index(str(tmp_path))), DIFF)
     result_keys = {context_block_key(block) for block in result.selected_blocks}
 
     metrics = measure_context(

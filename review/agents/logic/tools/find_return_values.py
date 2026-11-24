@@ -1,6 +1,6 @@
 import ast
 
-from review.agents.tools.code_graph import FUNCTION_NAME_PARAMETERS, MAX_GRAPH_RESULTS, matching_nodes, require_graph
+from review.agents.tools.code_graph import FUNCTION_NAME_PARAMETERS, MAX_GRAPH_RESULTS, require_index
 from review.agents.tools.tool_definition import Tool, ToolContext
 
 
@@ -75,8 +75,7 @@ def _ending(definition: ast.AST, returns: list[ast.Return], is_generator: bool) 
     return "  can reach its end without a return, so it returns None there"
 
 
-def _describe_returns(graph, node: str) -> str:
-    function = graph.nodes[node]["function"]
+def _describe_index_symbol(function) -> str:
     header = f"- {function.qualified_name} ({function.file_path}:{function.start_line})"
     parsed = _parse_function(function.code)
     if parsed is None:
@@ -97,14 +96,14 @@ def _describe_returns(graph, node: str) -> str:
 
 # What a function can return, so an unhandled None is only reported when a None path exists.
 def find_return_values(context: ToolContext, arguments: dict) -> str:
-    graph = require_graph(context)
+    index = require_index(context)
     name = str(arguments["name"])
-    nodes = sorted(matching_nodes(graph, name, str(arguments.get("file_path", "")).strip()))
-    if not nodes:
-        return f"No function named '{name}' in the call graph."
-    lines = [_describe_returns(graph, node) for node in nodes[:MAX_GRAPH_RESULTS]]
-    if len(nodes) > MAX_GRAPH_RESULTS:
-        lines.append(f"... {len(nodes) - MAX_GRAPH_RESULTS} more functions not shown; pass file_path to narrow")
+    symbols = index.find_symbols(name, str(arguments.get("file_path", "")).strip())
+    if not symbols:
+        return f"No function named '{name}' in the PostgreSQL code index."
+    lines = [_describe_index_symbol(symbol) for symbol in symbols[:MAX_GRAPH_RESULTS]]
+    if len(symbols) > MAX_GRAPH_RESULTS:
+        lines.append(f"... {len(symbols) - MAX_GRAPH_RESULTS} more functions not shown; pass file_path to narrow")
     return "\n".join(lines)
 
 
@@ -117,5 +116,5 @@ FIND_RETURN_VALUES = Tool(
     ),
     parameters=FUNCTION_NAME_PARAMETERS,
     run=find_return_values,
-    requires="graph",
+    requires="index",
 )

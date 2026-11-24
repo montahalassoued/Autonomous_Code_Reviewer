@@ -13,13 +13,13 @@ def test_each_job_gets_its_own_repo_at_its_commit_and_repeats_are_cached():
         fetched.append((repo, sha))
         return f"{root}/{repo}"
 
-    checkouts = RepoCheckouts("/checkouts", checkout=checkout, build_graph=lambda path: f"graph of {path}")
+    checkouts = RepoCheckouts("/checkouts", checkout=checkout)
 
     first = checkouts.tool_context(job("me/api", "a" * 40))
     other = checkouts.tool_context(job("me/web", "b" * 40))
     again = checkouts.tool_context(job("Me/API", "a" * 40))
 
-    assert str(first.repo_root).replace("\\", "/") == "/checkouts/me/api" and first.code_graph == "graph of /checkouts/me/api"
+    assert str(first.repo_root).replace("\\", "/") == "/checkouts/me/api"
     assert str(other.repo_root).replace("\\", "/") == "/checkouts/me/web", "a second repo, no setting needed"
     assert again is first and fetched == [("me/api", "a" * 40), ("me/web", "b" * 40)], "a retry reuses the checkout"
     print("OK - any repo from the event, checked out at its commit; repeats come from the cache")
@@ -33,7 +33,7 @@ def test_only_the_last_few_commits_stay_cached_and_older_folders_are_deleted(tmp
         (folder / ".git" / "pack").chmod(0o444)  # git writes its objects read-only
         return str(folder)
 
-    checkouts = RepoCheckouts(str(tmp_path), checkout=checkout, build_graph=lambda p: p)
+    checkouts = RepoCheckouts(str(tmp_path), checkout=checkout)
     shas = [f"{index:040x}" for index in range(MAX_CACHED_CONTEXTS + 2)]
     for sha in shas:
         checkouts.tool_context(job("me/repo", sha))

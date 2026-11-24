@@ -10,17 +10,18 @@ from review.safety.untrusted_input import TOOL_OUTPUT_LABEL, wrap_untrusted
 
 logger = logging.getLogger(__name__)
 
-ToolResource = Literal["repo", "graph"]
+ToolResource = Literal["repo", "index"]
 
 # Tool results go back into the prompt, so they are capped to keep the token budget bounded.
 MAX_TOOL_OUTPUT_CHARS = 4000
 
 
-# What tools may read during one review: the repo checkout and the call graph, either may be missing.
+# What tools may read during one review: the exact checkout and the PostgreSQL code index.
 @dataclass(frozen=True)
 class ToolContext:
     repo_root: Path | None = None
-    code_graph: Any = None  # networkx.DiGraph from code_index/knowledge_graph.py, until the Postgres edges table
+    code_index: Any = None
+    repo_full_name: str = ""
 
 
 # A read-only tool an agent may call: its JSON schema for the model, and the function that runs it.
@@ -37,7 +38,9 @@ class Tool:
             raise ValueError(f"Tool {self.name}: requires must be one of {get_args(ToolResource)}, got {self.requires!r}")
 
     def is_available(self, context: ToolContext) -> bool:
-        return (context.repo_root if self.requires == "repo" else context.code_graph) is not None
+        if self.requires == "repo":
+            return context.repo_root is not None
+        return context.code_index is not None
 
     def to_groq_schema(self) -> dict:
         return {

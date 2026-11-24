@@ -57,22 +57,24 @@ def with_review_tool_context(node: Callable[..., dict], default_context: ToolCon
 
 
 # Select repository context once from the exact reviewed checkout, before agents fan out.
-def build_review_context_node(default_context: ToolContext) -> Callable[[ReviewState], dict]:
+def build_review_context_node(default_context: ToolContext, include_context: bool = True) -> Callable[[ReviewState], dict]:
     def run(state: ReviewState) -> dict:
-        tool_context = state.get("tool_context") or default_context
-        if tool_context.code_graph is None:
+        if not include_context:
             return {"review_context": ""}
-        result = build_context(tool_context.code_graph, state["pr_diff"])
-        return {"review_context": result.rendered}
+        tool_context = state.get("tool_context") or default_context
+        if tool_context.code_index is not None:
+            result = build_context(tool_context.code_index, state["pr_diff"])
+            return {"review_context": result.rendered}
+        return {"review_context": ""}
     return run
 
 
 # Assembles and compiles the StateGraph. graph_index and repo_path: a fixed repo for every review (the eval, tests); the worker passes one per job instead.
-def build_graph(graph_index=None, repo_path: str | None = None):
+def build_graph(code_index=None, repo_path: str | None = None, include_context: bool = True):
     graph = StateGraph(ReviewState)
 
-    default_context = ToolContext(repo_root=Path(repo_path) if repo_path else None, code_graph=graph_index)
-    graph.add_node("build_context", build_review_context_node(default_context))
+    default_context = ToolContext(repo_root=Path(repo_path) if repo_path else None, code_index=code_index)
+    graph.add_node("build_context", build_review_context_node(default_context, include_context))
     graph.add_node("security", isolate_agent_failure("security", with_review_tool_context(security_node, default_context)))
     graph.add_node("logic", isolate_agent_failure("logic", with_review_tool_context(logic_node, default_context)))
     graph.add_node("quality", isolate_agent_failure("quality", with_review_tool_context(quality_node, default_context)))

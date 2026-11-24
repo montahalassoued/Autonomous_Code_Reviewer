@@ -3,8 +3,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from code_index.ast_parser import parse_file
-from code_index.knowledge_graph import build_knowledge_graph
+from code_index.code_indexer import build_index
+from code_index.postgres_context import InMemoryCodeIndex
 from review.agents.agent_runner import (FINAL_ANSWER_REQUEST, TOOLS_CLOSED_REMINDER, AgentFailed, UnusableAgentAnswer,
                                         run_agent)
 from review.agents.logic.agent import LOGIC_AGENT
@@ -172,10 +172,12 @@ def test_find_exception_handlers_filters_by_exception(repo):
     print("OK - the logic agent sees who raises an exception and who catches it")
 
 
-def test_find_similar_functions_finds_an_existing_helper():
+def test_find_similar_functions_finds_an_existing_helper(tmp_path):
     source = "def parse_date(text):\n    return text\n\n\ndef parse_date_utc(text):\n    return text\n"
-    graph = build_knowledge_graph(parse_file("app/dates.py", source) + parse_file("app/new.py", "def parse_dates(t):\n    return t\n"))
-    context = ToolContext(code_graph=graph)
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app/dates.py").write_text(source, encoding="utf-8")
+    (tmp_path / "app/new.py").write_text("def parse_dates(t):\n    return t\n", encoding="utf-8")
+    context = ToolContext(code_index=InMemoryCodeIndex(build_index(str(tmp_path))))
 
     output = find_similar_functions(context, {"name": "parse_date", "exclude_file": "app/new.py"})
 
@@ -198,7 +200,7 @@ def test_every_agent_has_its_own_tool_and_unique_names():
     print("OK - each agent's toolset has its own tools and no duplicate name")
 
 
-def test_tool_resource_must_be_repo_or_graph():
+def test_tool_resource_must_be_repo_or_index():
     with pytest.raises(ValueError, match="requires must be one of"):
         Tool(name="x", description="d", parameters={}, run=lambda context, arguments: "", requires="repos")
     print("OK - a typo in requires fails at import, not silently at review time")
@@ -212,12 +214,14 @@ def test_find_tests_only_looks_in_test_files(repo):
     print("OK - find_tests searches test files only")
 
 
-def test_find_callers_and_callees_use_the_call_graph():
-    context = ToolContext(code_graph=build_knowledge_graph(parse_file("app/admin.py", AUTH_SOURCE)))
+def test_find_callers_and_callees_use_the_postgres_index(tmp_path):
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app/admin.py").write_text(AUTH_SOURCE, encoding="utf-8")
+    context = ToolContext(code_index=InMemoryCodeIndex(build_index(str(tmp_path))))
 
     assert "- login (app/admin.py:7)" in find_callers(context, {"name": "verify_password"})
     assert "- verify_password (app/admin.py:11)" in find_callees(context, {"name": "login"})
-    assert "No function named" in find_callers(context, {"name": "missing"})
+    assert "No function named 'missing'" in find_callers(context, {"name": "missing"})
     print("OK - callers and callees come from the graph, with file:line and code")
 
 

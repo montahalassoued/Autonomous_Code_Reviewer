@@ -1,7 +1,7 @@
 import pytest
 
-from code_index.ast_parser import parse_file
-from code_index.knowledge_graph import build_knowledge_graph
+from code_index.code_indexer import build_index
+from code_index.postgres_context import InMemoryCodeIndex
 from review.agents.logic.agent import LOGIC_AGENT
 from review.agents.logic.tools.find_call_sites import find_call_sites
 from review.agents.logic.tools.find_return_values import find_return_values
@@ -50,8 +50,11 @@ API_SOURCE = (
 
 
 @pytest.fixture
-def graph():
-    return ToolContext(code_graph=build_knowledge_graph(parse_file("app/users.py", USERS_SOURCE)))
+def graph(tmp_path):
+    target = tmp_path / "app/users.py"
+    target.parent.mkdir(parents=True)
+    target.write_text(USERS_SOURCE, encoding="utf-8")
+    return ToolContext(code_index=InMemoryCodeIndex(build_index(str(tmp_path))), repo_full_name="owner/repo")
 
 
 @pytest.fixture
@@ -101,7 +104,7 @@ def test_find_return_values_skips_nested_functions_and_generators(graph):
 
 
 def test_find_return_values_reports_an_unknown_function(graph):
-    assert find_return_values(graph, {"name": "missing"}) == "No function named 'missing' in the call graph."
+    assert find_return_values(graph, {"name": "missing"}) == "No function named 'missing' in the PostgreSQL code index."
     assert "No function named" in find_return_values(graph, {"name": "find", "file_path": "app/other.py"})
     print("OK - an unknown name or file gives a clear message, not an error")
 
@@ -127,7 +130,7 @@ def test_find_call_sites_takes_qualified_names_and_rejects_short_ones(repo):
 def test_logic_toolset_offers_the_new_tools_with_their_resource():
     tools = {tool.name: tool for tool in LOGIC_AGENT.tools}
 
-    assert tools["find_return_values"].requires == "graph"
+    assert tools["find_return_values"].requires == "index"
     assert tools["find_call_sites"].requires == "repo"
     print("OK - find_return_values needs the call graph, find_call_sites only the checkout")
 

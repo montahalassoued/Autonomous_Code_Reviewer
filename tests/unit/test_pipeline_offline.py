@@ -2,8 +2,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from code_index.ast_parser import parse_file
-from code_index.knowledge_graph import build_knowledge_graph
+from code_index.code_indexer import build_index
+from code_index.postgres_context import InMemoryCodeIndex
 from review.pipeline.graph import REVIEW_AGENTS, ReviewAgentsUnavailable, build_graph
 
 
@@ -85,8 +85,14 @@ def build_state() -> dict:
 
 
 # Compiles the real graph over an offline call graph and runs one review.
-def run_review(repo_path: str | None = None) -> dict:
-    compiled = build_graph(build_knowledge_graph(parse_file(AUTH_PATH, AUTH_SOURCE)), repo_path)
+def run_review(repo_path: str | None = None, include_context: bool = True) -> dict:
+    import tempfile
+    with tempfile.TemporaryDirectory() as directory:
+        target = __import__("pathlib").Path(directory) / AUTH_PATH
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(AUTH_SOURCE, encoding="utf-8")
+        code_index = InMemoryCodeIndex(build_index(directory))
+        compiled = build_graph(code_index, repo_path, include_context)
     return compiled.invoke(build_state(), config={"recursion_limit": RECURSION_LIMIT})
 
 
@@ -149,6 +155,18 @@ def test_agent_prompts_carry_the_diff_and_prepared_context(monkeypatch):
         assert "+    if not hashed:" in prompt, f"{role} did not get the diff"
         assert "Changed symbol: verify_password" in prompt, f"{role} did not get structural context"
     print("OK - every agent prompt has the diff and prepared structural context")
+
+
+def test_no_context_control_delivers_the_diff_without_prepared_context(monkeypatch):
+    calls = install_fakes(monkeypatch, CLEAN_AGENT_REPLY)
+
+    run_review(include_context=False)
+
+    for role, request in calls:
+        prompt = request["messages"][0]["content"]
+        assert "+    if not hashed:" in prompt, f"{role} did not get the diff"
+        assert "Changed symbol: verify_password" not in prompt, f"{role} received prepared context"
+    print("OK - no-context control preserves the diff and removes prepared context")
 
 
 def test_agents_get_their_tools_through_the_graph(monkeypatch, tmp_path):

@@ -49,56 +49,6 @@ def max_context_chars() -> int:
     return int(value) if value.isdigit() and int(value) > 0 else DEFAULT_MAX_CONTEXT_CHARS
 
 
-def _function(graph, node_id: str):
-    return graph.nodes[node_id]["function"]
-
-
-def _overlaps_changed_lines(function, changed_lines: set[int]) -> bool:
-    return any(function.start_line <= line <= function.end_line for line in changed_lines)
-
-
-def _changed_nodes(graph, diff: str) -> list[str]:
-    diff_lines = map_diff_lines(diff)
-    nodes = []
-    for node_id in graph.nodes:
-        function = _function(graph, node_id)
-        changed_lines = diff_lines.get(function.file_path)
-        if changed_lines and _overlaps_changed_lines(function, changed_lines.added):
-            nodes.append(node_id)
-    return sorted(nodes)
-
-
-def _add_block(blocks: dict[str, ContextBlock], graph, node_id: str, reason: str) -> None:
-    if node_id in blocks:
-        return
-    function = _function(graph, node_id)
-    blocks[node_id] = ContextBlock(
-        node_id=node_id,
-        file_path=redact_for_llm(function.file_path),
-        qualified_name=function.qualified_name,
-        start_line=function.start_line,
-        end_line=function.end_line,
-        reason=reason,
-        code=redact_for_llm(function.code),
-    )
-
-
-def _collect_blocks(graph, diff: str) -> dict[str, ContextBlock]:
-    blocks: dict[str, ContextBlock] = {}
-    changed_nodes = _changed_nodes(graph, diff)
-
-    for node_id in changed_nodes:
-        _add_block(blocks, graph, node_id, "Changed symbol")
-
-    for node_id in changed_nodes:
-        for caller_id in sorted(graph.predecessors(node_id)):
-            _add_block(blocks, graph, caller_id, f"Caller of {_function(graph, node_id).qualified_name}")
-        for callee_id in sorted(graph.successors(node_id)):
-            _add_block(blocks, graph, callee_id, f"Callee of {_function(graph, node_id).qualified_name}")
-
-    return blocks
-
-
 def _ordered_blocks(blocks: dict[str, ContextBlock]) -> list[ContextBlock]:
     def priority(block: ContextBlock) -> tuple[int, str]:
         kind = "changed" if block.reason == "Changed symbol" else (
@@ -126,7 +76,48 @@ def _render_blocks(blocks: list[ContextBlock], max_chars: int) -> tuple[str, tup
     return "\n\n".join(rendered), tuple(selected), omitted
 
 
-def build_context(graph, diff: str, max_chars: int | None = None) -> ContextBuildResult:
-    blocks = _ordered_blocks(_collect_blocks(graph, diff))
-    rendered, selected_blocks, omitted = _render_blocks(blocks, max_chars or max_context_chars())
-    return ContextBuildResult(tuple(blocks), selected_blocks, omitted, rendered)
+def build_context(code_index, diff: str, max_chars: int | None = None) -> ContextBuildResult:
+    diff_lines = map_diff_lines(diff)
+    blocks_by_id: dict[str, ContextBlock] = {}
+    for file_path, lines in diff_lines.items():
+        for symbol in code_index.find_symbols_in_file(file_path):
+            if not any(symbol.start_line <= line <= symbol.end_line for line in lines.added):
+                continue
+            block = ContextBlock(
+                node_id=f"{symbol.file_path}::{symbol.qualified_name}",
+                file_path=redact_for_llm(symbol.file_path),
+                qualified_name=symbol.qualified_name,
+                start_line=symbol.start_line,
+                end_line=symbol.end_line,
+                reason="Changed symbol",
+                code=redact_for_llm(symbol.code),
+            )
+            blocks_by_id[block.node_id] = block
+    changed_blocks = list(blocks_by_id.values())
+    for block in changed_blocks:
+        name = block.qualified_name.split(".")[-1]
+        for symbol in code_index.find_callers(name, block.file_path):
+            neighbor = ContextBlock(
+                node_id=f"{symbol.file_path}::{symbol.qualified_name}",
+                file_path=redact_for_llm(symbol.file_path),
+                qualified_name=symbol.qualified_name,
+                start_line=symbol.start_line,
+                end_line=symbol.end_line,
+                reason=f"Caller of {block.qualified_name}",
+                code=redact_for_llm(symbol.code),
+            )
+            blocks_by_id.setdefault(neighbor.node_id, neighbor)
+        for symbol in code_index.find_callees(name, block.file_path):
+            neighbor = ContextBlock(
+                node_id=f"{symbol.file_path}::{symbol.qualified_name}",
+                file_path=redact_for_llm(symbol.file_path),
+                qualified_name=symbol.qualified_name,
+                start_line=symbol.start_line,
+                end_line=symbol.end_line,
+                reason=f"Callee of {block.qualified_name}",
+                code=redact_for_llm(symbol.code),
+            )
+            blocks_by_id.setdefault(neighbor.node_id, neighbor)
+    ordered = _ordered_blocks(blocks_by_id)
+    rendered, selected_blocks, omitted = _render_blocks(ordered, max_chars or max_context_chars())
+    return ContextBuildResult(tuple(ordered), selected_blocks, omitted, rendered)

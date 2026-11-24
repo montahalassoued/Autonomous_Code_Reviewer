@@ -4,9 +4,8 @@ import json
 import tempfile
 from pathlib import Path
 
-from code_index.ingestion import ingest_repository
-from code_index.ast_parser import parse_file
-from code_index.knowledge_graph import build_knowledge_graph
+from code_index.code_indexer import build_index
+from code_index.postgres_context import InMemoryCodeIndex
 from eval.review_harness.case_builder import FIXTURE_REPO, apply_edits, load_review_cases
 from review.context.context_builder import build_context
 from review.context.context_metrics import measure_context
@@ -20,11 +19,14 @@ def load_cases(path: Path) -> list[dict]:
 
 
 def evaluate_case(case: dict) -> dict:
-    functions = []
-    for file_path, source in case["files"].items():
-        functions.extend(parse_file(file_path, source))
-
-    result = build_context(build_knowledge_graph(functions), case["diff"])
+    with tempfile.TemporaryDirectory() as directory:
+        repo = Path(directory) / "context_repo"
+        repo.mkdir()
+        for file_path, source in case["files"].items():
+            target = repo / file_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(source, encoding="utf-8")
+        result = build_context(InMemoryCodeIndex(build_index(str(repo))), case["diff"])
     metrics = measure_context(
         result.selected_blocks,
         set(case["expected_symbols"]),
@@ -48,8 +50,7 @@ def evaluate_golden_case(case: dict) -> dict:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(edited_source, encoding="utf-8")
 
-        graph = ingest_repository(str(repo))
-        result = build_context(graph, case["diff_text"])
+        result = build_context(InMemoryCodeIndex(build_index(str(repo))), case["diff_text"])
 
     metrics = measure_context(
         result.selected_blocks,
