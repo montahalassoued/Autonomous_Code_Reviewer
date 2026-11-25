@@ -7,8 +7,8 @@ The pipeline is defined in [`.github/workflows/ci-cd.yml`](../.github/workflows/
 | You do | Pipeline | Jobs |
 | --- | --- | --- |
 | Push to a feature branch (no PR) | Doesn't run | none |
-| Open a PR into `main`, or push to that PR | Runs | **Offline tests** and **Postgres tests**, then **Docker build** |
-| Push or merge into `main` | Runs | **Offline tests** and **Postgres tests**, then **Docker build**, then **Deploy** (once Azure is configured, and only if both test jobs passed) |
+| Open a PR into `main`, or push to that PR | Runs | **Offline tests**, **Review eval gate**, **Postgres tests**, then **Docker build** |
+| Push or merge into `main` | Runs | **Offline tests**, **Review eval gate**, **Postgres tests**, then **Docker build** and **Deploy** (once Azure is configured, and only if checks passed) |
 | "Run workflow" in the Actions tab | Runs | Same as a push to `main` |
 
 If a job fails, the jobs after it don't run, so code that fails its tests never gets built or deployed.
@@ -19,24 +19,27 @@ This job installs Python 3.11 (the same version as the Docker image) and `requir
 
 | Test file | What it checks |
 | --- | --- |
-| `test_pipeline_offline.py` | Runs the **real LangGraph pipeline end to end** with fake LLMs. It checks that:<ul><li>a clean PR finishes and gets a "no issues" review (no infinite loop)</li><li>each agent runs exactly once, and nothing else calls the LLM</li><li>agent prompts carry the diff and the "use your tools" context note</li><li>the agents get their repo and call-graph tools through the graph</li><li>empty LLM responses don't crash the run</li></ul> |
-| `test_ast_parser_identity.py` | The code parser:<ul><li>methods get class-qualified ids (`file::Class.method`)</li><li>decorators are included in the chunk</li><li>nested functions aren't double-counted</li><li>two `__init__` methods don't collide</li></ul> |
-| `test_knowledge.py` | The call graph: nodes, caller and callee edges, qualified ids, saving and loading |
-| `test_ingestion.py` | Parsing a small repo into the call graph, skipping `venv/`, with no API call |
+| `test_pipeline_offline.py` | Runs the real LangGraph pipeline with fake LLMs and small PostgreSQL-reader result stubs. It checks routing, finding aggregation, structural context delivery and tool availability. |
+| `test_symbol_extractor.py` | Extracts functions, methods, classes and module symbols from source files. |
+| `test_call_resolver.py` | Resolves only provable call and test edges, including imports and class methods. |
+| `test_code_indexer.py` | Builds the pure code-index data model and verifies index-writer behavior without a database. |
+| `test_postgres_context.py` | Mocks specific query rows and checks SQL scoping, typed results and module-symbol filtering. |
 | `test_state.py` | The shared review state: the shape of a `Finding`, and that parallel agent results are merged instead of overwritten |
 | `test_synthesizer.py` | The final Markdown review: sorted by severity, the summary counts, and the "no issues found" case |
 | `test_webhook.py` | The GitHub webhook endpoint:<ul><li>rejects a missing or invalid HMAC signature (401)</li><li>ignores non-PR events and actions</li><li>schedules a review for `opened` and `synchronize`</li><li>returns 400 for a malformed payload</li></ul> |
 | `test_main.py` | App startup and `GET /health`, with indexing mocked |
 
-The other tests in `tests/` call real APIs (Groq, GitHub) and use quota. They run only on demand, through the separate **integration-tests** workflow (Actions tab, then "Run workflow").
+The other integration tests call real APIs (Groq, GitHub) and use quota; the Postgres-only tests run in the CI service job above. API tests run on demand through the separate **integration-tests** workflow (Actions tab, then "Run workflow").
 
 ## Job 1a: Review eval gate
 
-Replays the recorded model answers of the review eval (`eval/recordings/review_eval_calls.jsonl`) through the current code, with `python -m eval.review_eval --offline --baseline eval/baselines/review_eval_baseline.json`, and fails if any golden PR now gets a worse review than the baseline: a lower score, fewer bugs found, more noise, duplicates or forbidden findings, or a new error. A replay is deterministic, so every change it reports comes from the code (post-processing, merger, locator, synthesizer, scoring), not from the model. No API key, no quota; the report is added to the run's summary page. A case whose requests changed (a prompt, a tool or the client) is listed as stale instead of failing, and a gate that could replay no case fails. The deploy waits for it.
+Replays the recorded model answers of the review eval (`eval/recordings/review_eval_calls.jsonl`) through the current code, with `python -m eval.review_eval --offline --baseline eval/baselines/review_eval_baseline.json`, and fails if any golden PR now gets a worse review than the baseline: a lower score, fewer bugs found, more noise, duplicates or forbidden findings, or a new error. The job starts the same disposable Postgres service as the integration job because the evaluator reads the real structural index. It applies migrations and deletes its uniquely named fixture index at the end. A replay is deterministic, so every change it reports comes from the code (post-processing, merger, locator, synthesizer, scoring), not from the model. No API key, no quota; the report is added to the run's summary page. A case whose requests changed (a prompt, a tool or the client) is listed as stale instead of failing, and a gate that could replay no case fails. The deploy waits for it.
 
 ## Job 1b: Postgres tests
 
-Runs next to the offline tests, against a throwaway `pgvector/pgvector:pg16` service container (the image docker compose uses) with `DATABASE_URL` set. It applies the migrations and runs `tests/integration/test_postgres_dedupe.py` (dedupe claim and release, the review lifecycle, the stored LLM cost) and `tests/integration/test_index_writer.py` (the code index). No API key, no quota. The deploy waits for it, so a migration that fails on Postgres is never deployed.
+Runs next to the offline tests, against a throwaway `pgvector/pgvector:pg16` service container (the image docker compose uses) with `DATABASE_URL` set. It applies the migrations and runs `tests/integration/test_postgres_dedupe.py` (dedupe claim and release, the review lifecycle, the stored LLM cost) and `tests/integration/test_index_writer.py` (the index writer and Postgres context reader). No API key, no quota. The deploy waits for it, so a migration that fails on Postgres is never deployed.
+
+The context-quality evaluator is a separate manual command, `python -m eval.context_quality`. It uses the same temporary-index lifecycle and measures context precision/recall against Postgres without calling an LLM.
 
 ## Job 2: Docker build
 

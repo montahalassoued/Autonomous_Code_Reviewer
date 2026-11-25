@@ -16,6 +16,7 @@ Older entries mention five domain agents, a retriever and Chroma: the reasoning 
 - Durable queue + separate worker over BackgroundTasks: no lost events, retries, poison queue
 - Postgres code index over Chroma + NetworkX pickle: one store for symbols, edges, reviews and findings, incremental updates
 - Structural context over semantic retrieval: review relevance comes from calls, tests and module code, not similarity
+- PostgreSQL-backed context evaluations over an in-memory adapter: evaluate production SQL semantics; unit tests stub specific query results
 - Bounded context subagent returning ids over free-form summaries: exact code, capped cost, safe fallback
 - Bounded per-agent tools (max 3 calls) over a prepared context only: agents can check guards, callers and tests
 - Index mirrors `main` only, PR code is an in-memory overlay: no cleanup, no cross-PR leakage
@@ -718,3 +719,7 @@ Alternatives: dropping such findings (the author never hears about a real bug ne
 The 12-case review eval (2026-11-12) showed that every finding of severity MEDIUM or above with low confidence was a false alarm: `idor` HIGH twice and `data_exposure` MEDIUM, all from security guessing about code it could not see. Low confidence alone is not the signal: the one true finding with low confidence was a LOW `missing_test`. The synthesizer now moves a MEDIUM, HIGH or CRITICAL finding with low confidence (`is_unconfirmed` in `review/pipeline/synthesizer.py`) to a folded "Worth a look" section at the end of the comment. It is not in the verdict, the summary table or `posted_findings`, and the size limit drops it before any confirmed finding. When nothing else is left, the comment says "No confirmed issues" instead of "Nice work".
 
 Alternatives: dropping every low-confidence finding (loses the true `missing_test`, recall below 1.00), dropping only the serious ones (a real hole the agent was unsure of would never reach a reader), or asking the prompt for fewer guesses (needs a live re-run and drifts). The trade-off: a real bug reported with low confidence is now folded instead of shown with the findings. Posted-review precision went from 0.50 to 0.59 on the same recorded answers, recall unchanged.
+
+## Why context evaluations use PostgreSQL, not an in-memory index adapter
+
+The in-memory adapter rebuilt symbol and edge lookups in Python, so it could pass context tests while differing from the SQL reader used by reviews. Both `eval/context_quality.py` and `eval/review_eval.py` now index fixtures through `index_writer` and query them through `PostgresCodeIndex`. Each run uses a UUID-named repository row and removes it on exit; CI uses a disposable PostgreSQL service. Unit tests stay offline by stubbing the specific query results they need. The trade-off is that running either evaluator requires PostgreSQL, but it tests the real production query path without making API calls.

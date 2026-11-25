@@ -1,43 +1,13 @@
+from types import SimpleNamespace
+
 import pytest
 
-from code_index.code_indexer import build_index
-from code_index.postgres_context import InMemoryCodeIndex
+from code_index.postgres_context import IndexedSymbol
 from review.agents.logic.agent import LOGIC_AGENT
 from review.agents.logic.tools.find_call_sites import find_call_sites
 from review.agents.logic.tools.find_return_values import find_return_values
 from review.agents.tools.tool_definition import ToolContext
 
-
-USERS_SOURCE = """class UserRepository:
-    @staticmethod
-    def find(users, name):
-        for user in users:
-            if user.name == name:
-                return user
-        return None
-
-    def load(self, path):
-        if path:
-            return open(path).read()
-
-
-def first_name(user):
-    def fallback():
-        return "anonymous"
-    if user.name:
-        return user.name.split()[0]
-    else:
-        return fallback()
-
-
-def names(users):
-    for user in users:
-        yield user.name
-
-
-def log(message):
-    print(message)
-"""
 
 ORDERS_SOURCE = "def create_order(user, items, discount=0):\n    return Order(user, items, discount)\n"
 
@@ -50,11 +20,32 @@ API_SOURCE = (
 
 
 @pytest.fixture
-def graph(tmp_path):
-    target = tmp_path / "app/users.py"
-    target.parent.mkdir(parents=True)
-    target.write_text(USERS_SOURCE, encoding="utf-8")
-    return ToolContext(code_index=InMemoryCodeIndex(build_index(str(tmp_path))), repo_full_name="owner/repo")
+def graph():
+    symbols = [
+        IndexedSymbol(1, "app/users.py", "find", "UserRepository.find", "method", 2, 7,
+                      "    @staticmethod\n    def find(users, name):\n"
+                      "        for user in users:\n            if user.name == name:\n"
+                      "                return user\n        return None"),
+        IndexedSymbol(2, "app/users.py", "load", "UserRepository.load", "method", 9, 11,
+                      "    def load(self, path):\n        if path:\n            return open(path).read()"),
+        IndexedSymbol(3, "app/users.py", "first_name", "first_name", "function", 14, 20,
+                      'def first_name(user):\n    def fallback():\n        return "anonymous"\n'
+                      "    if user.name:\n        return user.name.split()[0]\n"
+                      "    else:\n        return fallback()"),
+        IndexedSymbol(4, "app/users.py", "names", "names", "function", 22, 24,
+                      "def names(users):\n    for user in users:\n        yield user.name"),
+        IndexedSymbol(5, "app/users.py", "log", "log", "function", 27, 28,
+                      "def log(message):\n    print(message)"),
+    ]
+
+    def find_symbols(name: str, file_path: str = "") -> list[IndexedSymbol]:
+        return [
+            symbol for symbol in symbols
+            if (symbol.name == name or symbol.qualified_name == name)
+            and (not file_path or symbol.file_path == file_path)
+        ]
+
+    return ToolContext(code_index=SimpleNamespace(find_symbols=find_symbols), repo_full_name="owner/repo")
 
 
 @pytest.fixture

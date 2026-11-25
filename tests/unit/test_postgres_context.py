@@ -68,3 +68,15 @@ def test_postgres_context_returns_typed_symbols():
     assert symbols[0].file_path == "shop/orders.py"
     assert symbols[0].start_line == 10
     print("OK - PostgreSQL rows become typed indexed symbols")
+
+
+def test_symbols_in_file_excludes_module_rows():
+    pool = FakePool([symbol_row()])
+    index = PostgresCodeIndex(pool, "owner/shop")
+
+    index.find_symbols_in_file("shop/orders.py")
+
+    sql, parameters = pool.connection_instance.calls[-1]
+    assert "s.kind <> 'module'" in sql
+    assert parameters == ("owner/shop", "shop/orders.py")
+    print("OK - context selection only receives symbols with source code")

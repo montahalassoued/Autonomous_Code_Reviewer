@@ -100,7 +100,7 @@ findings(id, review_id, category[security|logic|quality], severity, rule_id, con
          fingerprint, github_comment_id)              INDEX (review_id, fingerprint)
 ```
 
-The call graph is the `edges` table. NetworkX is used only ad hoc when a graph algorithm is needed.
+The call graph is the PostgreSQL `edges` table. There is no NetworkX runtime path.
 
 **Indexing (no LLM):**
 

@@ -1,5 +1,6 @@
 import json
-from types import SimpleNamespace
+from pathlib import Path
+from types import SimpleNamespace, TracebackType
 
 import pytest
 
@@ -84,6 +85,29 @@ class ToolUseFailed(Exception):
     status_code = 400
 
 
+def empty_query_result_index() -> SimpleNamespace:
+    return SimpleNamespace(
+        find_symbols=lambda name, file_path="": [],
+        find_symbols_by_name_fragment=lambda name: [],
+        find_symbols_in_file=lambda file_path: [],
+        find_callers=lambda name, file_path="": [],
+        find_callees=lambda name, file_path="": [],
+        find_tests=lambda name: [],
+    )
+
+
+class FakePostgresIndexFixture:
+    def __enter__(self) -> "FakePostgresIndexFixture":
+        return self
+
+    def __exit__(self, exc_type: type[BaseException] | None, exc_value: BaseException | None,
+                 traceback: TracebackType | None) -> None:
+        return None
+
+    def index_repository(self, _repo_path: Path) -> object:
+        return empty_query_result_index()
+
+
 def test_a_tool_use_failed_answer_is_recorded_and_replayed_as_the_same_error(tmp_path):
     cache = CallCache(tmp_path / "calls.jsonl")
     request = {"model": "m", "temperature": 0.1, "max_completion_tokens": 10, "tool_choice": "none",
@@ -103,6 +127,7 @@ def test_a_tool_use_failed_answer_is_recorded_and_replayed_as_the_same_error(tmp
 def test_a_whole_review_is_scored_per_category_and_as_posted(tmp_path, monkeypatch):
     cases = [case for case in load_review_cases() if case["id"] in ("sec_sql_injection_search", "clean_docs_only")]
     live = FakeLiveGroq([SQL_FINDING])
+    monkeypatch.setattr("eval.review_eval.PostgresIndexFixture", FakePostgresIndexFixture)
     for module in (security_agent, logic_agent, quality_agent):
         # run_eval swaps the agents' client; monkeypatch puts the real one back after the test.
         monkeypatch.setattr(module, "_build_groq_client", module._build_groq_client)

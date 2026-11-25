@@ -29,10 +29,10 @@ These come from the user's CLAUDE.md and override everything below:
 **Pipeline:**
 
 ```text
-Worker start: clone → ast_parser (tree-sitter) → knowledge_graph (NetworkX call graph), no LLM call
-Per PR:       START → security | logic | quality in parallel (diff + empty review_context + up to 3 tool calls each)
-              → join_agents → synthesizer (no LLM)
-Target:       Postgres index of main → deterministic context builder fills review_context (docs/ARCHITECTURE.md)
+Worker start: checkout → PostgresCodeIndex scoped to the repository
+Per PR:       build_context (Postgres symbols/edges) → security | logic | quality in parallel
+              → join_agents → synthesizer (no LLM; agents have bounded repo/index tools)
+Indexing:     code_indexer CLI writes the Postgres index; automatic worker synchronization is not built yet
 ```
 
 **Known AI problems** (verify each one in the code before changing anything):
@@ -44,7 +44,7 @@ Target:       Postgres index of main → deterministic context builder fills rev
 | LLM text is posted raw and unbounded | `review/pipeline/synthesizer.py`, `tools/github_tools.py` | Mentions, links or broken Markdown in a public comment; a 422 over 65,536 chars |
 | `file_path` / `line_number` are not checked against the diff | `agent_runner.py` `to_finding` | Invented locations are posted; blocks the inline review |
 | The tools read `main` cloned at worker start, not the PR head | `app/bootstrap.py`, `review/agents/tools/` | Files added by the PR are missing; line numbers can differ |
-| Call resolution by bare name creates false edges | `code_index/knowledge_graph.py` | `find_callers` can show functions that don't really call the target |
+| Context quality | `eval/context_quality.py`, `tests/unit/context/` | The evaluator uses a temporary PostgreSQL fixture index; unit tests should mock specific reader query results, not recreate index semantics |
 | Only a model benchmark exists (`eval/llm_benchmark.py`), not a full review eval | `eval/` | Prompt and context changes can't be measured end to end yet |
 
 ## When invoked

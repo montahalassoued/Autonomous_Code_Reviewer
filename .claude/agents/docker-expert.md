@@ -20,7 +20,7 @@ These come from the user's CLAUDE.md and override everything below:
 ## This project's container context
 
 - **App:** one image, two processes: the API (`app.main:app`, port 8000, `GET /health`) verifies webhooks and enqueues jobs; the worker (`python -m app.worker`, no HTTP port) runs the reviews.
-- **Worker startup:** it clones `TARGET_REPO_URL` (needs `git` in the image) and parses it into a NetworkX call graph with tree-sitter, with no LLM call. torch, sentence-transformers, Chroma and the reranker were removed, so a much smaller image is now realistic.
+- **Worker startup:** it checks out the event's reviewed commit and reads structural symbols and edges from PostgreSQL. The indexer CLI is separate; automatic worker synchronization is not built yet. NetworkX, torch, sentence-transformers, Chroma and the reranker are not runtime dependencies.
 - **Current files:** `Dockerfile` (multi-stage, `python:3.11-slim-bookworm`, git only in the runtime stage, non-root `app` user), `.dockerignore`, `docker-compose.yml` (azurite, postgres `pgvector/pgvector:pg16`, api, worker; volumes `azurite_data`, `postgres_data`, `target_repo`).
 - **`.dockerignore`** keeps `venv/`, `.env` (secrets!), `.git/` and `__pycache__/` out of the image: check it whenever a new generated folder appears.
 - **Local Python is 3.13 but the image uses 3.11.** Point out the mismatch and let the user choose.

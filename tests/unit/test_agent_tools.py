@@ -3,8 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from code_index.code_indexer import build_index
-from code_index.postgres_context import InMemoryCodeIndex
+from code_index.postgres_context import IndexedSymbol
 from review.agents.agent_runner import (FINAL_ANSWER_REQUEST, TOOLS_CLOSED_REMINDER, AgentFailed, UnusableAgentAnswer,
                                         run_agent)
 from review.agents.logic.agent import LOGIC_AGENT
@@ -172,12 +171,17 @@ def test_find_exception_handlers_filters_by_exception(repo):
     print("OK - the logic agent sees who raises an exception and who catches it")
 
 
-def test_find_similar_functions_finds_an_existing_helper(tmp_path):
-    source = "def parse_date(text):\n    return text\n\n\ndef parse_date_utc(text):\n    return text\n"
-    (tmp_path / "app").mkdir()
-    (tmp_path / "app/dates.py").write_text(source, encoding="utf-8")
-    (tmp_path / "app/new.py").write_text("def parse_dates(t):\n    return t\n", encoding="utf-8")
-    context = ToolContext(code_index=InMemoryCodeIndex(build_index(str(tmp_path))))
+def test_find_similar_functions_finds_an_existing_helper():
+    symbols = [
+        IndexedSymbol(1, "app/dates.py", "parse_date", "parse_date", "function", 1, 2,
+                      "def parse_date(text):\n    return text"),
+        IndexedSymbol(2, "app/dates.py", "parse_date_utc", "parse_date_utc", "function", 5, 6,
+                      "def parse_date_utc(text):\n    return text"),
+        IndexedSymbol(3, "app/new.py", "parse_dates", "parse_dates", "function", 1, 2,
+                      "def parse_dates(t):\n    return t"),
+    ]
+    index = SimpleNamespace(find_symbols_by_name_fragment=lambda _: symbols)
+    context = ToolContext(code_index=index)
 
     output = find_similar_functions(context, {"name": "parse_date", "exclude_file": "app/new.py"})
 
@@ -214,10 +218,18 @@ def test_find_tests_only_looks_in_test_files(repo):
     print("OK - find_tests searches test files only")
 
 
-def test_find_callers_and_callees_use_the_postgres_index(tmp_path):
-    (tmp_path / "app").mkdir()
-    (tmp_path / "app/admin.py").write_text(AUTH_SOURCE, encoding="utf-8")
-    context = ToolContext(code_index=InMemoryCodeIndex(build_index(str(tmp_path))))
+def test_find_callers_and_callees_use_the_postgres_index():
+    login = IndexedSymbol(1, "app/admin.py", "login", "login", "function", 7, 8,
+                          "def login(user, password):\n    return verify_password(password, user.hash)")
+    verify_password = IndexedSymbol(2, "app/admin.py", "verify_password", "verify_password", "function", 11, 12,
+                                    "def verify_password(password, hashed):\n    return hashed == password")
+    symbols = {"login": [login], "verify_password": [verify_password]}
+    index = SimpleNamespace(
+        find_symbols=lambda name, file_path="": symbols.get(name, []),
+        find_callers=lambda name, file_path="": [login] if name == "verify_password" else [],
+        find_callees=lambda name, file_path="": [verify_password] if name == "login" else [],
+    )
+    context = ToolContext(code_index=index)
 
     assert "- login (app/admin.py:7)" in find_callers(context, {"name": "verify_password"})
     assert "- verify_password (app/admin.py:11)" in find_callees(context, {"name": "login"})

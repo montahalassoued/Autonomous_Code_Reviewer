@@ -1,6 +1,4 @@
 import argparse
-import contextlib
-import io
 import json
 import sys
 import time
@@ -10,12 +8,11 @@ from typing import Callable
 
 from dotenv import load_dotenv
 
-from code_index.code_indexer import build_index
-from code_index.postgres_context import InMemoryCodeIndex
 from eval.benchmark.call_cache import CallCache
 from eval.llm_benchmark import provenance
 from eval.review_harness.eval_gate import compare_to_baseline, format_gate_report, write_baseline
 from eval.review_harness.case_builder import FIXTURE_REPO, REVIEW_CASES, load_review_cases
+from eval.review_harness.postgres_index_fixture import PostgresIndexFixture
 from eval.review_harness.recorded_client import RecordedGroq
 from eval.review_harness.review_report import format_review_markdown, summarize_review_records
 from eval.review_harness.review_scoring import failed_review, score_review
@@ -56,9 +53,14 @@ def run_case(compiled_graph, case: dict, run: int, label: str) -> list[dict]:
 # live_client=None replays recorded calls only (--offline).
 def run_eval(cases: list[dict], runs: int, label: str, cache: CallCache,
              live_client: Callable[[], object] | None, include_context: bool = True) -> tuple[list[dict], dict]:
-    with contextlib.redirect_stdout(io.StringIO()):
-        from code_index.code_indexer import build_index
-        code_index = InMemoryCodeIndex(build_index(str(FIXTURE_REPO)))
+    with PostgresIndexFixture() as index_fixture:
+        code_index = index_fixture.index_repository(FIXTURE_REPO)
+        return _run_eval_with_index(cases, runs, label, cache, live_client, include_context, code_index)
+
+
+def _run_eval_with_index(cases: list[dict], runs: int, label: str, cache: CallCache,
+                         live_client: Callable[[], object] | None, include_context: bool,
+                         code_index: object) -> tuple[list[dict], dict]:
     compiled_graph = build_graph(code_index, str(FIXTURE_REPO), include_context)
     modules = (security_agent, logic_agent, quality_agent)
     original_builders = {module: module._build_groq_client for module in modules}

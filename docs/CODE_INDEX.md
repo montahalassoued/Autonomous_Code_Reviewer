@@ -26,12 +26,27 @@ Semantic retrieval is reduced to one optional job: **similar code** (duplicate d
 
 The semantic pipeline (Gemini context sentences, Voyage embeddings in ChromaDB, LLM query decomposition, hybrid BM25 + dense search with RRF, 1-hop graph expansion, a local cross-encoder reranker and an LLM judge loop) was **removed** before the structural-vs-legacy eval; the reasons are in [DECISIONS.md](DECISIONS.md) ("Why drop the legacy semantic retrieval before the structural-vs-legacy eval").
 
-Until the Phase 4 context builder exists:
+The code index and context builder now use PostgreSQL end to end:
 
-1. For each job, the worker checks out the event's repo at the reviewed commit (`app/repo_checkouts.py`, a few cached) and parses it with tree-sitter (`code_index/ast_parser.py`, via `code_index/ingestion.py`). No LLM or embedding call.
-2. It builds an in-memory NetworkX call graph (`code_index/knowledge_graph.py`), read by the agents' graph tools (`find_callers`, `find_callees`, `find_return_values`, `find_similar_functions`).
-3. The agents get the diff, an empty `review_context`, and their bounded read-only tools to look at the checkout and the graph ([AGENTS.md](AGENTS.md)).
+1. `code_index.code_indexer` parses a checkout and `code_index.index_writer` stores files, symbols, and resolved edges in PostgreSQL. The CLI currently performs this load manually; automatic worker synchronization is not built yet.
+2. The worker checks out the event's repository at the reviewed commit (`app/repo_checkouts.py`) and creates a `PostgresCodeIndex` scoped to that repository. Its bounded read-only tools query PostgreSQL; the deterministic builder selects changed symbols and one-hop callers/callees for `review_context`.
+3. `eval.context_quality` and `eval.review_eval` write their fixture checkout to a uniquely named temporary PostgreSQL repo, use the same reader, and remove that row afterward. Unit tests mock individual query results and do not require a database.
 
-**Why similarity was the wrong signal:** a caller that breaks when a signature changes is rarely textually similar to the change, and module-level code (router dependencies, middleware) was not indexed at all.
+There is no NetworkX runtime graph or in-memory index adapter. PostgreSQL is the single structural query implementation used by tools, context selection, and evaluations.
 
-**What comes next** (see [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md), Phase 4): the Postgres index replaces the NetworkX graph (it becomes the `edges` table), the in-memory parse at startup is replaced by the incremental sync, and the context builder fills `review_context`.
+## Comparing PostgreSQL and Neo4j query latency
+
+`eval.context_query_benchmark` compares the current PostgreSQL reader with equivalent Neo4j queries for callers, callees, tests, and two-hop callers/callees. It verifies result parity before reporting warm-cache p50/p95 latency. This is a local, serial query benchmark, not a full review-pipeline or production-load comparison.
+
+The Neo4j driver is optional and is installed separately:
+
+```powershell
+venv\Scripts\python.exe -m pip install -r eval\requirements_graph_benchmark.txt
+venv\Scripts\python.exe -m eval.context_query_benchmark --repo-path . --samples 30 --warmups 2 --iterations 10
+```
+
+Set `DATABASE_URL` and `NEO4J_PASSWORD`; `NEO4J_URI`, `NEO4J_USERNAME`, and `NEO4J_DATABASE` are optional. The benchmark applies pending PostgreSQL migrations, creates a uniquely named temporary PostgreSQL repo, and removes that repo afterward. It also removes its Neo4j nodes, but the Neo4j uniqueness constraint and indexes remain. Use a dedicated disposable Neo4j instance, not a shared or production database; a disposable local container avoids retaining its data and schema.
+
+Do not treat one local run as a database decision. Compare multiple representative repository sizes and repeat runs; result parity must pass before interpreting the latency table.
+
+**What comes next** (see [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md), Phases 4 and 6): index the main branch automatically from the worker, then replace the current full rebuild with incremental synchronization.

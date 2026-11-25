@@ -1,13 +1,5 @@
-import json
-from pathlib import Path
-
-from eval.benchmark.call_cache import CallCache
-from eval.review_eval import run_eval, run_gate
-from eval.review_harness.case_builder import load_review_cases
+from eval.review_eval import run_gate
 from eval.review_harness.eval_gate import compare_to_baseline
-
-RECORDING = Path("eval/recordings/review_eval_calls.jsonl")
-BASELINE = Path("eval/baselines/review_eval_baseline.json")
 
 
 def outcome(**overrides) -> dict:
@@ -46,21 +38,3 @@ def test_a_new_error_on_a_replayed_case_is_a_regression():
 
     assert result["regressions"] == ["case_a#run1#review: error 'partial review'"]
     print("OK - an agent that now fails on recorded answers fails the gate")
-
-
-# The real recording through the real graph: undoing the cross-agent merge restores the separate noisy findings.
-def test_the_gate_catches_a_real_regression_on_the_committed_recording(monkeypatch):
-    cases = [case for case in load_review_cases() if case["id"] == "sec_sql_injection_search"]
-    baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
-
-    records, _ = run_eval(cases, runs=1, label="gate", cache=CallCache(RECORDING), live_client=None)
-    assert run_gate(baseline, records) == 0, "the committed baseline matches the committed code"
-
-    monkeypatch.setattr("review.pipeline.synthesizer.merge_cross_agent_findings", lambda findings: findings)
-    records, _ = run_eval(cases, runs=1, label="gate", cache=CallCache(RECORDING), live_client=None)
-    assert run_gate(baseline, records) == 1
-    assert compare_to_baseline(baseline, records)["regressions"] == [
-        "sec_sql_injection_search#run1#review: noise 1 -> 2",
-        "sec_sql_injection_search#run1#review: blocking_noise 1 -> 2",
-    ]
-    print("OK - removing the cross-agent merge restores noisy findings and fails the gate on recorded answers")

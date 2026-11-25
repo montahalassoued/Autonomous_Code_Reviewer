@@ -9,6 +9,8 @@ load_dotenv()
 from db.migration_runner import apply_migrations  # noqa: E402 - .env must be loaded before DATABASE_URL is read
 from code_index.code_indexer import build_index  # noqa: E402
 from code_index.index_writer import write_index  # noqa: E402
+from eval.review_harness.postgres_index_fixture import PostgresIndexFixture  # noqa: E402
+from review.context.context_builder import build_context  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (docker compose up postgres)")
 
@@ -94,3 +96,26 @@ def test_reindexing_the_same_commit_gives_the_same_rows(connection, tmp_path):
 
     assert first == second and symbols == first.symbols, "a full rebuild replaces rows, it never duplicates them"
     print("OK - a second full index replaces the first one")
+
+
+def test_postgres_context_reader_builds_context_and_cleans_fixture(connection, tmp_path):
+    with PostgresIndexFixture() as fixture:
+        repo_full_name = fixture.repo_full_name
+        index = fixture.index_repository(build_repo(tmp_path))
+        symbols = index.find_symbols_in_file("app/service.py")
+        callers = index.find_callers("verify", "app/service.py")
+        tests = index.find_tests("verify")
+        context = build_context(index, """diff --git a/app/service.py b/app/service.py
+--- a/app/service.py
++++ b/app/service.py
+@@ -5,2 +5,3 @@
+ def verify(name):
++    return bool(name.strip())
+""")
+
+    assert all(symbol.kind != "module" for symbol in symbols)
+    assert {symbol.qualified_name for symbol in callers} == {"AuthService.login", "test_verify"}
+    assert [symbol.qualified_name for symbol in tests] == ["test_verify"]
+    assert {block.qualified_name for block in context.selected_blocks} == {"verify", "AuthService.login", "test_verify"}
+    assert connection.execute("SELECT id FROM repos WHERE full_name = %s", (repo_full_name,)).fetchone() is None
+    print("OK - PostgreSQL context selection works and its temporary repo is deleted")

@@ -64,13 +64,29 @@ jobs:
   # 1a. eval-gate - replays the recorded model answers of the review eval
   #     through the current code (agents, tools, synthesizer) and fails if any
   #     golden PR now gets a worse review: a bug no longer found, more noise,
-  #     a new error. Offline: no API keys, no quota. A replay is deterministic,
-  #     so every change it reports comes from the code.
+  #     a new error. Requires the disposable Postgres service; no API keys or
+  #     quota. A replay is deterministic, so changes come from the code.
   # ---------------------------------------------------------------------------
   eval-gate:
     name: Review eval gate (recorded answers)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: reviewer
+          POSTGRES_PASSWORD: reviewer
+          POSTGRES_DB: reviewer
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U reviewer"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://reviewer:reviewer@localhost:5432/reviewer
     steps:
       - uses: actions/checkout@v4
 

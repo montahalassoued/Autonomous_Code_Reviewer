@@ -16,9 +16,6 @@ langfuse>=5.0.4,<6                 # the API changes between majors (v2 -> v3 ->
 tree-sitter>=0.23.0
 tree-sitter-python>=0.23.0
 
-# --- Call graph read by the agents' graph tools (replaced by the Postgres edges table in Phase 4) ---
-networkx>=3.3
-
 # --- Backend API ---
 fastapi>=0.115.0
 uvicorn[standard]>=0.30.0

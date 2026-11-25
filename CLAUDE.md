@@ -2,7 +2,7 @@
 
 Autonomous multi-agent GitHub PR reviewer. A GitHub webhook hits FastAPI and enqueues a job, a worker runs a LangGraph pipeline that gathers repo context, the domain agents analyze the diff in parallel, and a synthesizer posts the review back to GitHub.
 
-**Target design (partly built: the schema and the indexer CLI exist, not yet wired into the worker):** context is **structural**, not semantic. A Postgres code index of `main` (symbols, edges, reviews, findings) feeds a deterministic context builder; 3 agents (Security, Logic, Quality); an optional bounded context subagent. See `docs/ARCHITECTURE.md`. New work should move toward it. The legacy semantic retrieval (Gemini chunks, Voyage, Chroma, BM25, reranker, judge loop) was removed: until the context builder exists, the agents get the diff and look outside it with their tools.
+**Current design:** context is **structural**, not semantic. The worker tools and deterministic context builder read symbols and edges from PostgreSQL; the indexer CLI exists, but automatic worker synchronization is not built yet. Three agents (Security, Logic, Quality) review the diff; a bounded context subagent is planned. See `docs/ARCHITECTURE.md`. The legacy semantic retrieval (Gemini chunks, Voyage, Chroma, BM25, reranker, judge loop) and NetworkX graph were removed.
 
 ## Working with me (these rules come first)
 
@@ -27,9 +27,9 @@ These rules override any skill or subagent instruction that says otherwise.
 ```text
 app/        api/ (HTTP routers) · jobs/ (queue, dedupe, trigger policy) · main.py (API) · worker.py · bootstrap.py · repo_checkouts.py (the job's repo at its commit)
 review/     context/ (context_builder.py and future context selection/measurement) · diff/ (diff_budget.py, diff_line_map.py) · findings/ (finding_locator.py, finding_merger.py) · safety/ (injection_detector.py, output_sanitizer.py, secret_redactor.py, untrusted_input.py) · observability/ (review_metrics.py, review_tracing.py) · pipeline/ (graph.py, state.py, synthesizer.py) · llm/ (llm_client.py) · agents/ (agent_runner.py, prompt_assembler.py, prompts/ shared, tools/ shared, one folder per agent: security/ logic/ quality/ with agent.py, prompts/*.md, rules.py, examples.json, tools/ (toolset.py + one file per own tool))
-code_index/        Postgres indexer: file_classifier · symbol_extractor · call_resolver · code_indexer (CLI) · index_writer; worker path today: ast_parser · knowledge_graph · ingestion (NetworkX graph built at worker start with call edges from call_resolver, read by the agent tools until they use Postgres)
+code_index/        PostgreSQL indexer and reader: file_classifier · symbol_extractor · call_resolver · code_indexer (CLI) · index_writer · postgres_context
 tools/      external service clients (GitHub: github_tools.py, github_auth.py for App or token credentials)       db/      postgres.py · migration_runner.py · migrations/*.sql
-eval/       llm_benchmark.py (CLI) · benchmark/ (dataset schema, scoring, metrics, report, call cache) · review_eval.py (CLI) · context_quality.py (deterministic context precision/recall) · review_harness/ (case builder, recorded client, review scoring and report) · fixtures/review_repo/ · dataset/ · results/   infra/   Azure setup · gateway/ (Nginx reverse proxy in front of the API in compose)
+eval/       llm_benchmark.py (CLI) · benchmark/ (dataset schema, scoring, metrics, report, call cache) · review_eval.py (CLI) · context_quality.py (Postgres-backed context precision/recall) · context_query_benchmark.py (Postgres vs. Neo4j query latency) · review_harness/ (case builder, temporary Postgres index, recorded client, review scoring and report) · fixtures/review_repo/ · dataset/ · results/   infra/   Azure setup · gateway/ (Nginx reverse proxy in front of the API in compose)
 tests/      unit/ (offline, CI) · integration/ (real APIs, manual) · conftest.py
 docs/       IMPLEMENTATION_PLAN, CI, SETUP, DECISIONS, ...
 ```
@@ -43,8 +43,8 @@ GitHub App webhook (push, pull_request) → app/api/webhook.py (verify, trigger 
   then app/worker.py re-checks a PR's head and upserts its summary comment, or comments on the pushed commit (tools/github_tools.py)
 ```
 
-- **Shared state:** `review/pipeline/state.py` holds `ReviewState`. `findings` and `failed_agents` use an `operator.add` reducer so parallel agents don't overwrite each other. An agent that raises is caught in `review/pipeline/graph.py` (partial review naming its category); if all three fail, `join_agents` raises so the job is retried. `review_context` is empty until the Phase 4 context builder fills it; the prompt then tells the agents to use their tools.
-- **Startup:** the API (`app/main.py`) only creates the job queue (`JOBS_BACKEND=memory|azure`) and the dedupe store (`DEDUPE_BACKEND=memory|postgres`; postgres applies the SQL migrations in `db/migrations/` first and dedupes on the `reviews` table). The worker (`python -m app.worker`) compiles the graph once (`app/bootstrap.py`); per job, `app/repo_checkouts.py` checks out the event's repo at the reviewed commit and parses it into a call graph for the agents' tools (no LLM call, a few cached). Pull requests are reviewed on open/synchronize; pushes of code to a branch too, posted as a commit comment. Per job it records the `reviews` lifecycle (`running` → `posted` | `skipped` | `failed`, `app/jobs/review_status.py`, same backend as the dedupe) and checks a PR's head before reviewing and before posting, so a closed PR or an older commit is `skipped`, never posted.
+- **Shared state:** `review/pipeline/state.py` holds `ReviewState`. `findings` and `failed_agents` use an `operator.add` reducer so parallel agents don't overwrite each other. An agent that raises is caught in `review/pipeline/graph.py` (partial review naming its category); if all three fail, `join_agents` raises so the job is retried. The context builder creates `review_context` from Postgres symbols and call edges before agents run; their tools query the same index.
+- **Startup:** the API (`app/main.py`) creates the job queue (`JOBS_BACKEND=memory|azure`) and the dedupe store (`DEDUPE_BACKEND=memory|postgres`; postgres applies the SQL migrations in `db/migrations/` first and dedupes on the `reviews` table). The worker (`python -m app.worker`) compiles the graph once (`app/bootstrap.py`); per job, `app/repo_checkouts.py` checks out the event's repo at the reviewed commit and scopes a Postgres reader to that repository. The index must already exist; the worker does not yet synchronize it. Pull requests are reviewed on open/synchronize; pushes of code to a branch too, posted as a commit comment. Per job it records the `reviews` lifecycle (`running` → `posted` | `skipped` | `failed`, `app/jobs/review_status.py`, same backend as the dedupe) and checks a PR's head before reviewing and before posting, so a closed PR or an older commit is `skipped`, never posted.
 - **No web UI:** reviews are triggered only by the GitHub webhook. The Streamlit dashboard was removed.
 
 ## Commands
@@ -52,6 +52,7 @@ GitHub App webhook (push, pull_request) → app/api/webhook.py (verify, trigger 
 ```bash
 venv/Scripts/python.exe -m pytest tests/unit   # fast, no API calls
 venv/Scripts/python.exe -m pytest tests/integration    # REAL Groq/GitHub calls - uses quota, user runs it
+venv/Scripts/python.exe -m eval.context_quality       # PostgreSQL required; deterministic, no LLM calls
 uvicorn app.main:app --host 0.0.0.0 --port 8000         # API
 docker-compose up --build                               # full stack (azurite + postgres + api + worker)
 venv/Scripts/python.exe -m db.migration_runner           # apply SQL migrations to DATABASE_URL
@@ -76,7 +77,7 @@ Copy `.env.example` to `.env`. You need `GROQ_API_KEY`, `GITHUB_WEBHOOK_SECRET`,
 
 - The routing functions in `review/pipeline/graph.py` return real node names. `add_conditional_edges` must **not** get a mapping dict when fanning out to a list.
 - The graph is forward-only. Domain agents point to `join_agents`, which goes straight to `synthesizer`. Never add an edge back to the agents after `join_agents`, because the old supervisor loop never terminated on clean PRs.
-- Call-graph node ids are `file::Class.method` (`_node_id` in `code_index/knowledge_graph.py`), with a `#2` suffix from `code_index/ast_parser.py` for duplicate names. Never build ids by hand.
+- Context block ids are `file::qualified_name`, built from the indexed symbol's file and qualified name. Never build ids by hand.
 - Implementation roadmap: `docs/IMPLEMENTATION_PLAN.md` (Phase 0 is done). What is built today: `docs/PROGRESS.md`.
 - Langfuse tracing is forced off in `tests/conftest.py` (`LANGFUSE_TRACING_ENABLED=false`), because the real `.env` may hold keys; tracing tests swap in a fake client.
 - Tests that set env vars must **force** them (`os.environ[...] = ...`), not use `setdefault`, because other tests `load_dotenv()` the real `.env`.

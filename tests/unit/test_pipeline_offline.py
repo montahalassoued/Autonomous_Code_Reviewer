@@ -2,30 +2,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from code_index.code_indexer import build_index
-from code_index.postgres_context import InMemoryCodeIndex
+from code_index.postgres_context import IndexedSymbol
 from review.pipeline.graph import REVIEW_AGENTS, ReviewAgentsUnavailable, build_graph
 
 
 AUTH_PATH = "auth/service.py"
-AUTH_SOURCE = '''class AuthService:
-    def __init__(self, db):
-        self.db = db
-
-    def login(self, username, password):
-        user = self.db.find(username)
-        if user and verify_password(password, user.password_hash):
-            return create_session(user)
-        return None
-
-
-def verify_password(password, hashed):
-    return bcrypt.checkpw(password.encode(), hashed.encode())
-
-
-def create_session(user):
-    return {"user_id": user.id}
-'''
 
 PR_DIFF = """diff --git a/auth/service.py b/auth/service.py
 --- a/auth/service.py
@@ -86,13 +67,18 @@ def build_state() -> dict:
 
 # Compiles the real graph over an offline call graph and runs one review.
 def run_review(repo_path: str | None = None, include_context: bool = True) -> dict:
-    import tempfile
-    with tempfile.TemporaryDirectory() as directory:
-        target = __import__("pathlib").Path(directory) / AUTH_PATH
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(AUTH_SOURCE, encoding="utf-8")
-        code_index = InMemoryCodeIndex(build_index(directory))
-        compiled = build_graph(code_index, repo_path, include_context)
+    symbol = IndexedSymbol(1, AUTH_PATH, "verify_password", "verify_password", "function", 12, 14,
+                           "def verify_password(password, hashed):\n"
+                           "    return bcrypt.checkpw(password.encode(), hashed.encode())")
+    code_index = SimpleNamespace(
+        find_symbols_in_file=lambda file_path: [symbol] if file_path == AUTH_PATH else [],
+        find_callers=lambda name, file_path="": [],
+        find_callees=lambda name, file_path="": [],
+        find_symbols=lambda name, file_path="": [symbol] if name == "verify_password" else [],
+        find_symbols_by_name_fragment=lambda name: [],
+        find_tests=lambda name: [],
+    )
+    compiled = build_graph(code_index, repo_path, include_context)
     return compiled.invoke(build_state(), config={"recursion_limit": RECURSION_LIMIT})
 
 
