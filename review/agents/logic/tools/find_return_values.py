@@ -1,4 +1,5 @@
 import ast
+import textwrap
 
 from review.agents.tools.code_graph import FUNCTION_NAME_PARAMETERS, MAX_GRAPH_RESULTS, require_index
 from review.agents.tools.tool_definition import Tool, ToolContext
@@ -8,21 +9,16 @@ from review.agents.tools.tool_definition import Tool, ToolContext
 MAX_RETURNS_SHOWN = 8
 FUNCTION_TYPES = (ast.FunctionDef, ast.AsyncFunctionDef)
 NESTED_SCOPE_TYPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
-DEF_PREFIXES = ("def ", "async def ")
 RETURNS_NONE_MARK = "  <- returns None"
 
 
-# A decorated method's code starts at "@" but its def line keeps the class indent, so wrap it to parse.
-def _parse_function(code: str) -> tuple[ast.AST, int] | None:
-    def_line = next((line for line in code.splitlines() if line.lstrip().startswith(DEF_PREFIXES)), "")
-    indent = def_line[: len(def_line) - len(def_line.lstrip())]
-    source, offset = (f"if True:\n{indent}{code}", 1) if indent else (code, 0)
+def _parse_function(code: str) -> ast.AST | None:
     try:
-        tree = ast.parse(source)
+        tree = ast.parse(textwrap.dedent(code))
     except SyntaxError:
         return None
     definition = next((node for node in ast.walk(tree) if isinstance(node, FUNCTION_TYPES)), None)
-    return (definition, offset) if definition else None
+    return definition
 
 
 # The function's own return statements and whether it yields; nested functions and classes are skipped.
@@ -80,12 +76,12 @@ def _describe_index_symbol(function) -> str:
     parsed = _parse_function(function.code)
     if parsed is None:
         return f"{header}\n  could not be parsed; read it with read_file"
-    definition, offset = parsed
+    definition = parsed
     returns, is_generator = _own_returns(definition)
     code_lines = function.code.splitlines()
     lines = [header]
     for statement in returns[:MAX_RETURNS_SHOWN]:
-        index = statement.lineno - 1 - offset
+        index = statement.lineno - 1
         marker = RETURNS_NONE_MARK if _returns_none(statement) else ""
         lines.append(f"  {function.start_line + index}: {code_lines[index].strip()}{marker}")
     if len(returns) > MAX_RETURNS_SHOWN:
