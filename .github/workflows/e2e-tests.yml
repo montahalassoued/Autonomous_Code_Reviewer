@@ -18,6 +18,8 @@ jobs:
     env:
       DATABASE_URL: postgresql://reviewer:reviewer@localhost:5432/reviewer
       AZURE_STORAGE_CONNECTION_STRING: DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;QueueEndpoint=http://127.0.0.1:10001/devstoreaccount1;
+      JOBS_BACKEND: azure
+      DEDUPE_BACKEND: postgres
       GITHUB_WEBHOOK_SECRET: test-secret
       E2E_WEBHOOK_URL: http://127.0.0.1:8000/webhook/github
       E2E_REPOSITORY: test-owner/test-repo
