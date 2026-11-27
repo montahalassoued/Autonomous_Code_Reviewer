@@ -22,6 +22,7 @@ spec:
       terminationGracePeriodSeconds: 600
       securityContext:
         runAsNonRoot: true
+        runAsUser: 10001
       initContainers:
         - name: wait-for-dependencies
           image: busybox:1.36
