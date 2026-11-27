@@ -183,6 +183,7 @@ def test_an_answer_cut_off_at_the_output_cap_fails_the_agent():
 def test_run_agent_sends_diff_context_model_and_temperature(monkeypatch):
     monkeypatch.setenv("REVIEW_AGENT_MODEL", "groq-test-model")
     monkeypatch.delenv("QUALITY_AGENT_MODEL", raising=False)
+    monkeypatch.delenv("AGENT_MAX_OUTPUT_TOKENS", raising=False)
     context = "- load_user (app/users.py):\ndef load_user(): ..."
     client = FakeGroq("[]")
 
@@ -196,6 +197,16 @@ def test_run_agent_sends_diff_context_model_and_temperature(monkeypatch):
     assert "+ x = compute()" in prompt
     assert "- load_user (app/users.py):\ndef load_user(): ..." in prompt
     print("OK - the prompt carries the diff and the context, with the configured model")
+
+
+def test_run_agent_uses_configured_output_token_cap(monkeypatch):
+    monkeypatch.setenv("AGENT_MAX_OUTPUT_TOKENS", "3000")
+    client = FakeGroq("[]")
+
+    run_agent(quality_agent.QUALITY_AGENT, build_state(), client)
+
+    assert client.requests[0]["max_completion_tokens"] == 3000
+    print("OK - the configured output token cap is sent to the model")
 
 
 def test_empty_context_uses_placeholder():

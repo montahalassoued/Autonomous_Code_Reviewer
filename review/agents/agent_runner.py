@@ -57,13 +57,23 @@ def agent_model(agent_name: str) -> str:
     return os.environ.get(f"{agent_name.upper()}_AGENT_MODEL", "").strip() or review_agent_model()
 
 
-# AGENT_TOKEN_BUDGET, else the default; a value that is not a positive number keeps the default.
-def agent_token_budget() -> int:
+# Reads a positive integer setting, using the default when it is missing or invalid.
+def _positive_int_env(name: str, default: int) -> int:
     try:
-        budget = int(os.environ.get("AGENT_TOKEN_BUDGET", "").strip() or DEFAULT_AGENT_TOKEN_BUDGET)
+        value = int(os.environ.get(name, "").strip() or default)
     except ValueError:
-        return DEFAULT_AGENT_TOKEN_BUDGET
-    return budget if budget > 0 else DEFAULT_AGENT_TOKEN_BUDGET
+        return default
+    return value if value > 0 else default
+
+
+# AGENT_TOKEN_BUDGET, else the default.
+def agent_token_budget() -> int:
+    return _positive_int_env("AGENT_TOKEN_BUDGET", DEFAULT_AGENT_TOKEN_BUDGET)
+
+
+# AGENT_MAX_OUTPUT_TOKENS, else the default.
+def agent_max_output_tokens() -> int:
+    return _positive_int_env("AGENT_MAX_OUTPUT_TOKENS", AGENT_MAX_OUTPUT_TOKENS)
 
 
 # The model an agent switches to when its own is rate limited; None when unset.
@@ -181,12 +191,13 @@ class LlmUsage:
 
 def _ask_model(client: ReviewLlmClient, model: str, trace_context: TraceContext | None, usage: LlmUsage,
                messages: list[dict], tool_schemas: list[dict], tool_choice: str):
+    output_token_limit = agent_max_output_tokens()
     request = {"model": model, "messages": messages, "temperature": AGENT_TEMPERATURE,
-               "max_completion_tokens": AGENT_MAX_OUTPUT_TOKENS}
+               "max_completion_tokens": output_token_limit}
     if tool_schemas:
         request["tools"] = tool_schemas
         request["tool_choice"] = tool_choice
-    parameters = {"temperature": AGENT_TEMPERATURE, "max_completion_tokens": AGENT_MAX_OUTPUT_TOKENS,
+    parameters = {"temperature": AGENT_TEMPERATURE, "max_completion_tokens": output_token_limit,
                   "tool_choice": request.get("tool_choice")}
     # list(): the conversation grows after this call, the trace keeps what was actually sent.
     with traced_step(trace_context, "llm call", "generation", model=model, input=list(messages),
@@ -196,7 +207,7 @@ def _ask_model(client: ReviewLlmClient, model: str, trace_context: TraceContext 
     usage.record(response)
     choice = response.choices[0]
     if getattr(choice, "finish_reason", None) == "length":
-        raise UnusableAgentAnswer(f"answer cut off at {AGENT_MAX_OUTPUT_TOKENS} output tokens: findings may be lost")
+        raise UnusableAgentAnswer(f"answer cut off at {output_token_limit} output tokens: findings may be lost")
     return choice.message
 
 
