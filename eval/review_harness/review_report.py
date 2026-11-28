@@ -41,6 +41,10 @@ def format_review_markdown(records: list[dict], settings: dict) -> str:
         f"# Review eval: {settings['label']}", "",
         f"{settings['cases']} case(s) x {settings['runs']} run(s), mode `{settings['mode']}`, models {settings['models']}. "
         f"Recorded calls replayed: {settings['recorded_calls']}, live calls: {settings['live_calls']}.", "",
+        f"Budgets: {settings.get('output_token_cap', 'unknown')} output tokens per call; "
+        f"{settings.get('context_char_cap', 'unknown')} context characters; "
+        f"{settings.get('diff_char_cap', 'unknown')} diff characters; "
+        f"{settings.get('agent_token_budget', 'unknown')} tokens per agent.", "",
         "## Quality", "",
         "The `review` row scores the posted review as a whole (cross-agent duplicates count as noise); "
         "the category rows score each agent on its own planted issues, like `eval/llm_benchmark.py`.", "",

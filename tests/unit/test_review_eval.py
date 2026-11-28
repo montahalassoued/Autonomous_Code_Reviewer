@@ -6,7 +6,7 @@ import pytest
 
 from eval.benchmark.call_cache import CallCache
 from eval.benchmark.dataset_schema import AGENT_RULES
-from eval.review_eval import run_eval
+from eval.review_eval import evaluation_budgets, run_eval
 from eval.review_harness.case_builder import FIXTURE_REPO, apply_edits, load_review_cases
 from eval.review_harness.recorded_client import CallNotRecorded, RecordedGroq
 from eval.review_harness.review_report import format_review_markdown, review_costs, summarize_review_records
@@ -55,6 +55,21 @@ def test_every_golden_pr_builds_and_its_issues_sit_on_added_lines():
             assert set(issue["rule_ids"]) <= set(AGENT_RULES[issue["agent"]]), f"{case['id']}: unknown rule id"
             assert issue["line_range"][0] in files[issue["file"]].added, f"{case['id']}: the issue is not on an added line"
     print(f"OK - {len(cases)} golden PRs, every planted issue on a line the diff adds")
+
+
+def test_evaluation_records_active_token_and_character_budgets(monkeypatch):
+    monkeypatch.setenv("AGENT_MAX_OUTPUT_TOKENS", "3000")
+    monkeypatch.setenv("REVIEW_MAX_CONTEXT_CHARS", "12000")
+    monkeypatch.setenv("REVIEW_MAX_DIFF_CHARS", "9000")
+    monkeypatch.setenv("AGENT_TOKEN_BUDGET", "18000")
+
+    assert evaluation_budgets() == {
+        "output_token_cap": 3000,
+        "context_char_cap": 12000,
+        "diff_char_cap": 9000,
+        "agent_token_budget": 18000,
+    }, "the report must identify the budgets used for the quality result"
+    print("OK - eval settings distinguish token budgets from character caps")
 
 
 def test_an_edit_that_matches_twice_is_refused():
@@ -143,8 +158,10 @@ def test_a_whole_review_is_scored_per_category_and_as_posted(tmp_path, monkeypat
     assert totals["live_calls"] == len(live.requests) == 6, "2 PRs x 3 agents, no tools called"
     assert review_costs(records)["calls_per_review"] == 3
     report = format_review_markdown(records, {"label": "test", "cases": 2, "runs": 1, "mode": "tools", "models": {},
-                                              "recorded_calls": 0, **totals})
+                                              "recorded_calls": 0, "output_token_cap": 3000, "context_char_cap": 12000,
+                                              "diff_char_cap": 9000, "agent_token_budget": 18000, **totals})
     assert "| review |" in report and "clean_docs_only" in report
+    assert "3000 output tokens per call; 12000 context characters" in report
     print("OK - the production graph runs on the fixture and is scored per category and per review")
 
 
