@@ -19,8 +19,8 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_LLM_TIMEOUT_S = 60.0
 DEFAULT_LLM_MAX_ATTEMPTS = 3
-# One review's three agents call in parallel; more slots only matter if the worker runs reviews concurrently.
-DEFAULT_LLM_MAX_CONCURRENCY = 3
+# Serialize LLM requests by default to avoid bursts against per-minute token limits.
+DEFAULT_LLM_MAX_CONCURRENCY = 1
 RETRYABLE_STATUSES = (429, 500, 502, 503, 504)
 FIRST_BACKOFF_S = 2.0
 
@@ -187,29 +187,30 @@ class ReviewLlmClient:
         provider, model = split_model(request["model"])
         provider_client = self.client_for(provider)
         request = {**request, "model": model}
-        for attempt in range(1, self._max_attempts + 1):
-            seconds_left = _seconds_left()
-            if seconds_left is not None and seconds_left <= 0:
-                raise ReviewDeadlineExceeded(f"review deadline passed before calling {request.get('model')}")
-            try:
-                with self._slots:
+        with self._slots:
+            for attempt in range(1, self._max_attempts + 1):
+                seconds_left = _seconds_left()
+                if seconds_left is not None and seconds_left <= 0:
+                    raise ReviewDeadlineExceeded(f"review deadline passed before calling {request.get('model')}")
+                try:
                     started = time.monotonic()
                     response = provider_client.chat.completions.create(**request)
-                record_llm_success(provider, model, response, time.monotonic() - started)
-                return response
-            except Exception as exc:
-                if attempt == self._max_attempts or not is_retryable_llm_error(exc):
-                    LLM_CALLS.labels(provider, model, "error").inc()
-                    raise
-                wait_s = self._retry_wait_s(exc, attempt)
-                seconds_left = _seconds_left()
-                if seconds_left is not None and wait_s >= seconds_left:
-                    LLM_CALLS.labels(provider, model, "error").inc()
-                    raise  # the wait alone would pass the deadline: give up with the provider's error
-                LLM_RETRIES.labels(provider, model, error_reason(exc)).inc()
-                logger.warning("%s failed (%s), retrying in %.1fs (attempt %d/%d)", request.get("model"),
-                               getattr(exc, "status_code", None) or type(exc).__name__, wait_s, attempt, self._max_attempts)
-                self._sleep(wait_s)  # outside the slot, so a waiting call doesn't block the others
+                    record_llm_success(provider, model, response, time.monotonic() - started)
+                    return response
+                except Exception as exc:
+                    if attempt == self._max_attempts or not is_retryable_llm_error(exc):
+                        LLM_CALLS.labels(provider, model, "error").inc()
+                        raise
+                    wait_s = self._retry_wait_s(exc, attempt)
+                    seconds_left = _seconds_left()
+                    if seconds_left is not None and wait_s >= seconds_left:
+                        LLM_CALLS.labels(provider, model, "error").inc()
+                        raise  # the wait alone would pass the deadline: give up with the provider's error
+                    LLM_RETRIES.labels(provider, model, error_reason(exc)).inc()
+                    logger.warning("%s failed (%s), retrying in %.1fs (attempt %d/%d)", request.get("model"),
+                                   getattr(exc, "status_code", None) or type(exc).__name__, wait_s, attempt,
+                                   self._max_attempts)
+                    self._sleep(wait_s)
 
     # Wait what the provider asks for (a per-minute window), else back off exponentially.
     @staticmethod

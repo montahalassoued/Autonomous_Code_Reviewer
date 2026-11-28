@@ -60,6 +60,24 @@ def test_a_per_minute_rate_limit_is_retried_after_the_wait_groq_asks_for():
     assert fake.calls == 2 and waits == [8.5]  # 7.5s asked, plus 1s margin
 
 
+def test_a_rate_limit_wait_keeps_its_call_slot():
+    slots = threading.BoundedSemaphore(1)
+    slot_available_during_wait = []
+
+    def observe_wait(_seconds: float) -> None:
+        acquired = slots.acquire(blocking=False)
+        slot_available_during_wait.append(acquired)
+        if acquired:
+            slots.release()
+
+    fake = FakeGroq([PER_MINUTE_429])
+    client = ReviewLlmClient(lambda _provider: fake, 3, slots, sleep=observe_wait)
+
+    client.chat.completions.create(model="m")
+
+    assert slot_available_during_wait == [False], "other requests must wait through provider backoff"
+
+
 def test_a_spent_daily_quota_is_raised_at_once_so_the_fallback_model_takes_over():
     fake = FakeGroq([DAILY_429])
     client, waits = make_client(fake)
@@ -100,6 +118,21 @@ def test_no_more_calls_run_at_once_than_the_slots_allow():
     for thread in threads:
         thread.join()
     assert fake.calls == 5 and fake.most_at_once == 2
+
+
+def test_the_default_call_slots_serialize_concurrent_requests(monkeypatch):
+    monkeypatch.delenv("REVIEW_LLM_MAX_CONCURRENCY", raising=False)
+    monkeypatch.setattr(llm_client, "_call_slots", None)
+    fake = FakeGroq(hold_s=0.01)
+    client = ReviewLlmClient(lambda _provider: fake, 3, llm_client.shared_call_slots(), sleep=lambda _s: None)
+    threads = [threading.Thread(target=client.chat.completions.create, kwargs={"model": "m"}) for _ in range(3)]
+
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert fake.calls == 3 and fake.most_at_once == 1, "the default pacing allows one active call sequence"
 
 
 def test_build_turns_off_the_sdk_retries_and_reads_the_env(monkeypatch):

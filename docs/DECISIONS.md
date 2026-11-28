@@ -10,6 +10,7 @@ Older entries mention five domain agents, a retriever and Chroma: the reasoning 
 
 - Groq over OpenAI: free tier, no credit card. The model is picked with `eval/llm_benchmark.py` (LLaMA 3.3 70B was retired by Groq)
 - Three review agents over five: security, logic, quality; adds the missing logic agent, 3 LLM calls instead of 5
+- Serial model requests by default over parallel requests: pace Groq free-tier TPM usage and wait through provider backoff, trading latency for more complete reviews
 - One shared agent runner over a copy per agent: one place for parsing, validation and the model setting
 - Langfuse over LangSmith: open source, self-hostable, tracing + evals + prompt versioning, no per-trace cost
 - Azure Container Apps webhook server over a GitHub Action: warm worker, multi-repo later, deployment skills
@@ -660,7 +661,7 @@ Every model answer is recorded by `RecordedGroq`, keyed on the request without i
 
 The agents called a bare `Groq(api_key=...)`. Its SDK retries every 429, 5xx and connection error twice on its own, silently, and cannot tell a per-minute limit (worth a short wait) from a spent daily quota (no retry can succeed for hours). A spent quota therefore cost two pointless waits before the runner switched to `FALLBACK_AGENT_MODEL`, and none of it showed in the logs.
 
-`review/llm/llm_client.py` turns the SDK retries off (`max_retries=0`) and owns the policy: a timeout (`REVIEW_LLM_TIMEOUT_S`, 60 s), up to `REVIEW_LLM_MAX_ATTEMPTS` (3) attempts on a per-minute 429, a 5xx, a dropped connection or a timeout, waiting what Groq's message asks for (capped at 60 s) or backing off 2 s then 4 s. A daily quota, a wait over 60 s or an oversized request is raised at once, still as a 429 when it is one, so the runner's fallback reads it unchanged. Every call takes one of `REVIEW_LLM_MAX_CONCURRENCY` (3) process-wide slots, released while it waits, so concurrent reviews can't multiply the request rate. The quota and retry-delay parsing moved here from the benchmark, which now imports it, so production and eval classify Groq errors the same way.
+`review/llm/llm_client.py` turns the SDK retries off (`max_retries=0`) and owns the policy: a timeout (`REVIEW_LLM_TIMEOUT_S`, 60 s), up to `REVIEW_LLM_MAX_ATTEMPTS` (3) attempts on a per-minute 429, a 5xx, a dropped connection or a timeout, waiting what Groq's message asks for (capped at 60 s) or backing off 2 s then 4 s. A daily quota, a wait over 60 s or an oversized request is raised at once, still as a 429 when it is one, so the runner's fallback reads it unchanged. Calls use process-wide `REVIEW_LLM_MAX_CONCURRENCY` slots (default 1), held across provider backoff so queued agents cannot burst together. Operators can raise the limit when their provider quota allows more concurrency. The quota and retry-delay parsing moved here from the benchmark, which now imports it, so production and eval classify Groq errors the same way.
 
 The client keeps the Groq call shape (`chat.completions.create`), so the agent runner, the review eval's `RecordedGroq` and the test fakes are interchangeable with it. Left for later: Langfuse tracing (a new dependency and account) and JSON mode (Groq's mode requires a JSON object, the agents answer with an array and use tools, so it would change the measured prompts).
 
@@ -723,3 +724,9 @@ Alternatives: dropping every low-confidence finding (loses the true `missing_tes
 ## Why context evaluations use PostgreSQL, not an in-memory index adapter
 
 The in-memory adapter rebuilt symbol and edge lookups in Python, so it could pass context tests while differing from the SQL reader used by reviews. Both `eval/context_quality.py` and `eval/review_eval.py` now index fixtures through `index_writer` and query them through `PostgresCodeIndex`. Each run uses a UUID-named repository row and removes it on exit; CI uses a disposable PostgreSQL service. Unit tests stay offline by stubbing the specific query results they need. The trade-off is that running either evaluator requires PostgreSQL, but it tests the real production query path without making API calls.
+
+## Why LLM requests are paced serially by default over parallel calls
+
+The local review hit Groq's 8,000 tokens-per-minute limit: 7,792 tokens were already used when a 6,062-token request arrived, while the three agent branches were active in parallel. The graph still runs agents and their tools concurrently, but `review/llm/llm_client.py` defaults to one request sequence at a time and holds its slot during the provider's retry delay, so queued calls cannot join the same burst.
+
+The alternatives were to keep parallel requests and accept partial reviews, or move to a higher-quota model or paid tier. Serial pacing increases review latency, but keeps the current model and avoids adding cost; operators can raise `REVIEW_LLM_MAX_CONCURRENCY` when their quota supports it. Validated in `tests/unit/test_llm_client.py`.
