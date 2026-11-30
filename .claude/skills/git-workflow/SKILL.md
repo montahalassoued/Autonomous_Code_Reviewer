@@ -1,20 +1,21 @@
 ---
 name: git-workflow
-description: Commit and push workflow for this project. All work is committed directly on main, with no feature branches or pull requests unless the user asks. Use before starting any new piece of work, and when committing or pushing.
+description: Branch, commit, and pull request workflow for this project. Use before starting work, committing, or pushing.
 ---
 
-# Git workflow: commit on `main`
+# Git workflow: feature branch and PR
 
-The user chose to work **directly on `main`**, with no feature branches and no pull requests. Create a branch or a PR only when the user asks for one.
+The user wants **feature branches and pull requests** so CI can check changes before merge. Work on a feature branch, not directly on `main`.
 
 ## 1. Before starting
 
 ```bash
-git status                      # the working tree must be clean, or the changes must belong to this work
-git switch main                 # if you are not on main
+git status
+git switch main
+git switch -c feat/short-description
 ```
 
-If `main` may be behind GitHub, give the user `git pull` to run (it touches GitHub).
+The working tree must be clean, or every existing change must belong to this task. If `main` may be behind GitHub, give the user `git pull` to run before creating the feature branch.
 
 ## 2. Commit
 
@@ -24,18 +25,19 @@ If `main` may be behind GitHub, give the user `git pull` to run (it touches GitH
 - Use the `pre-commit-reviewer` agent for significant changes.
 - After each commit, tell the user the commit title and its files.
 
-## 3. Push
+## 3. Push and open a PR
 
-The user runs it, because it touches GitHub. Give it as a command with an explanation:
+The user runs the push because it touches GitHub. Give the exact command and explain what it does:
 
 ```bash
-git push                        # sends the new commits on main to GitHub
+git push -u origin feat/short-description
 ```
 
-The push to `main` starts the CI: offline tests, Docker build, and the Azure deploy when the `ACR_NAME` variable exists. Tell the user to check the Actions tab, and fix a red run with a new commit right away.
+The user opens a PR targeting `main`. CI runs on the PR; wait for its checks and report their status. The Azure deploy is restricted to pushes to `main`, not PRs. Do not merge unless the user explicitly asks and required checks pass.
 
 ## Never
 
-- force-push `main` or rewrite pushed commits (`reset --hard`, `rebase` of pushed history)
+- commit directly to `main`
+- force-push or rewrite pushed history (`reset --hard`, `rebase` of pushed commits)
 - commit with red unit tests
 - mix unrelated changes in one commit

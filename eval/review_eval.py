@@ -16,10 +16,17 @@ from eval.review_harness.postgres_index_fixture import PostgresIndexFixture
 from eval.review_harness.recorded_client import RecordedGroq
 from eval.review_harness.review_report import format_review_markdown, summarize_review_records
 from eval.review_harness.review_scoring import failed_review, score_review
-from review.agents.agent_runner import agent_model, build_groq_client, fallback_agent_model
+from review.agents.agent_runner import (
+    agent_model,
+    agent_max_output_tokens,
+    agent_token_budget,
+    build_groq_client,
+    fallback_agent_model,
+)
 from review.agents.logic import agent as logic_agent
 from review.agents.quality import agent as quality_agent
 from review.agents.security import agent as security_agent
+from review.context.context_builder import max_context_chars
 from review.diff.diff_budget import fit_diff, max_diff_chars
 from review.pipeline.graph import REVIEW_AGENTS, ReviewAgentsUnavailable, build_graph
 from review.pipeline.state import initial_state
@@ -104,6 +111,15 @@ def _parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def evaluation_budgets() -> dict[str, int]:
+    return {
+        "output_token_cap": agent_max_output_tokens(),
+        "context_char_cap": max_context_chars(),
+        "diff_char_cap": max_diff_chars(),
+        "agent_token_budget": agent_token_budget(),
+    }
+
+
 def main() -> None:
     load_dotenv()
     arguments = _parse_args()
@@ -119,7 +135,7 @@ def main() -> None:
         "label": arguments.label, "mode": arguments.mode, "runs": arguments.runs, "cases": len(cases),
         "context": "none" if arguments.no_context else "structural",
         "models": {agent: agent_model(agent) for agent in REVIEW_AGENTS}, "fallback_model": fallback_agent_model(),
-        **totals, **provenance(REVIEW_CASES),
+        **evaluation_budgets(), **totals, **provenance(REVIEW_CASES),
     }
     arguments.results_dir.mkdir(parents=True, exist_ok=True)
     stem = arguments.results_dir / f"review_eval_{datetime.now():%Y%m%d_%H%M%S}"
