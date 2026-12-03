@@ -21,6 +21,7 @@ Older entries mention five domain agents, a retriever and Chroma: the reasoning 
 - Bounded context subagent returning ids over free-form summaries: exact code, capped cost, safe fallback
 - Bounded per-agent tools (max 3 calls) over a prepared context only: agents can check guards, callers and tests
 - Index mirrors `main` only, PR code is an in-memory overlay: no cleanup, no cross-PR leakage
+- Per-repository PostgreSQL advisory lock for index rebuilds: concurrent workers cannot overwrite the shared index out of order
 - Review before index update: the review sees the true "before", a failed review never corrupts the index
 - Push coalescing over one review per push: fewer LLM calls, one review of the whole range
 - `reviews` table over Azure Table dedupe: dedupe, status and metrics in one row (supersedes the Table claim)
@@ -730,3 +731,7 @@ The in-memory adapter rebuilt symbol and edge lookups in Python, so it could pas
 The local review hit Groq's 8,000 tokens-per-minute limit: 7,792 tokens were already used when a 6,062-token request arrived, while the three agent branches were active in parallel. The graph still runs agents and their tools concurrently, but `review/llm/llm_client.py` defaults to one request sequence at a time and holds its slot during the provider's retry delay, so queued calls cannot join the same burst.
 
 The alternatives were to keep parallel requests and accept partial reviews, or move to a higher-quota model or paid tier. Serial pacing increases review latency, but keeps the current model and avoids adding cost; operators can raise `REVIEW_LLM_MAX_CONCURRENCY` when their quota supports it. Validated in `tests/unit/test_llm_client.py`.
+
+## Why main-index rebuilds use a per-repository PostgreSQL advisory lock
+
+The worker rebuilds a repository's single default-branch index when its SHA or indexer schema is stale. Without serialization, two workers could build different revisions concurrently and let an older full replacement overwrite a newer index. A PostgreSQL advisory lock keyed by repository serializes the freshness check and rebuild across worker processes; after taking the lock, the worker reads the current branch revision. Per-commit snapshots were rejected because the existing design deliberately keeps one main index and leaves PR code out of shared storage. The trade-off is that syncs for the same repository wait while a checkout is parsed; Phase 6 will replace full rebuilds with incremental updates.

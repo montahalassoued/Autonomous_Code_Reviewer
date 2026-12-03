@@ -146,7 +146,7 @@ Kept for history: the retriever, Chroma and reranker items below refer to code r
 **Index (Postgres, schema in [ARCHITECTURE.md](ARCHITECTURE.md)):**
 - `db/` Postgres adapter and migrations for `repos`, `files`, `symbols`, `edges`, `unresolved_calls`, `reviews`, `findings` (`symbol_embeddings` only if D1's "similar code" is enabled).
 - Indexer (no LLM): tree-sitter symbols (functions, `Class.method` with decorators, class headers without bodies, a `<module>` pseudo-symbol), `content_hash` (`norm_hash` is computed in memory by the symbol diff), call resolution `self`/`cls` (incl. bases) → import → same file → unique name → `unresolved_calls`, and `tested_by` edges.
-- Full index build on first install or `schema_version` change (incremental sync is Phase 6).
+- The worker rebuilds the default-branch index when `indexed_sha` or `schema_version` differs; Phase 6 replaces full rebuilds on each default-branch commit with incremental sync.
 - **Initial import:** a first push or an empty repo (`before` = `000…`) indexes everything and records the review as `skipped` (`initial_import`), with zero LLM calls.
 - The `reviews` table replaces the Azure Table dedupe (unique `(repo_id, target, head_sha)`). **Done** (`feat/postgres-reviews-store`), together with the compose service, `db/migrations/001_initial_schema.sql` and `db/migration_runner.py`.
 

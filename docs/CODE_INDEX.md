@@ -5,7 +5,7 @@
 
 ## Why not classic RAG
 
-Classic RAG embeds documents, stores them in a vector database and pastes the top-k most *similar* chunks into the prompt. A review asks about *relationships* instead: who calls this function, which test imports it, which guard protects this endpoint. Those answers are exact, and they are rarely similar text. So retrieval here is structural: `code_index/` parses each reviewed commit with tree-sitter into symbols and resolved call edges (no LLM, no embedding), and the agents query it through read-only tools (`find_callers`, `find_tests`, `read_file`, ...), which makes it agentic retrieval. The folder was called `rag/` while it held the removed semantic pipeline.
+Classic RAG embeds documents, stores them in a vector database and pastes the top-k most *similar* chunks into the prompt. A review asks about *relationships* instead: who calls this function, which test imports it, which guard protects this endpoint. Those answers are exact, and they are rarely similar text. So retrieval here is structural: `code_index/` parses the default branch with tree-sitter into symbols and resolved call edges (no LLM, no embedding), and the agents query it through read-only tools (`find_callers`, `find_tests`, `read_file`, ...), which makes it agentic retrieval. The folder was called `rag/` while it held the removed semantic pipeline.
 
 ## New role of retrieval
 
@@ -28,7 +28,7 @@ The semantic pipeline (Gemini context sentences, Voyage embeddings in ChromaDB, 
 
 The code index and context builder now use PostgreSQL end to end:
 
-1. `code_index.code_indexer` parses a checkout and `code_index.index_writer` stores files, symbols, and resolved edges in PostgreSQL. The CLI currently performs this load manually; automatic worker synchronization is not built yet.
+1. Before each review, `code_index.repository_sync` reads the default branch SHA from GitHub and checks `repos.indexed_sha` and `schema_version` under a per-repository PostgreSQL advisory lock. If either is stale, it checks out that branch into a temporary directory and rebuilds the index in one transaction; synchronization errors fail the job instead of silently reviewing without repository context. A current main-branch push syncs to its `before` SHA so the review sees the pre-push index.
 2. The worker checks out the event's repository at the reviewed commit (`app/repo_checkouts.py`) and creates a `PostgresCodeIndex` scoped to that repository. Its bounded read-only tools query PostgreSQL; the deterministic builder selects changed symbols and one-hop callers/callees for `review_context`.
 3. `eval.context_quality` and `eval.review_eval` write their fixture checkout to a uniquely named temporary PostgreSQL repo, use the same reader, and remove that row afterward. Unit tests mock individual query results and do not require a database.
 
@@ -49,4 +49,4 @@ Set `DATABASE_URL` and `NEO4J_PASSWORD`; `NEO4J_URI`, `NEO4J_USERNAME`, and `NEO
 
 Do not treat one local run as a database decision. Compare multiple representative repository sizes and repeat runs; result parity must pass before interpreting the latency table.
 
-**What comes next** (see [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md), Phases 4 and 6): index the main branch automatically from the worker, then replace the current full rebuild with incremental synchronization.
+**What comes next** (see [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md), Phase 6): replace full rebuilds on default-branch changes with incremental synchronization.

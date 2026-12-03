@@ -1,6 +1,9 @@
 import base64
 import os
 import re
+import shutil
+import stat
+from pathlib import Path
 
 import git
 
@@ -40,3 +43,10 @@ def checkout_commit(repo_full_name: str, sha: str, checkouts_root: str, token: s
         repo.git.fetch("--depth", "1", "--no-tags", "origin", sha)
     repo.git.checkout("--force", "--detach", sha)
     return path
+
+
+def remove_checkout(path: Path) -> None:
+    for folder, _, files in os.walk(path):
+        for file_name in files:
+            os.chmod(os.path.join(folder, file_name), stat.S_IWRITE)
+    shutil.rmtree(path, ignore_errors=True)
