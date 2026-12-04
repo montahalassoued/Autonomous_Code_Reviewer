@@ -1,6 +1,12 @@
 from contextlib import contextmanager
 
-from code_index.code_indexer import build_index
+from code_index import code_indexer
+from code_index.code_indexer import (
+    build_incremental_index,
+    build_index,
+    deserialize_parsed_module,
+    serialize_parsed_module,
+)
 from code_index.index_writer import INDEXER_SCHEMA_VERSION, write_index
 
 
@@ -56,6 +62,46 @@ def test_build_index_resolves_calls_and_tests(tmp_path):
     print("OK - edges are resolved across the whole checkout")
 
 
+def test_incremental_index_reparses_changed_files_and_updates_cross_file_resolution(tmp_path, monkeypatch):
+    (tmp_path / "app").mkdir()
+    provider = tmp_path / "app" / "provider.py"
+    consumer = tmp_path / "app" / "consumer.py"
+    provider.write_text("def old_handler():\n    return True\n", encoding="utf-8")
+    consumer.write_text(
+        "from app.provider import old_handler\n\ndef handle():\n    return old_handler()\n",
+        encoding="utf-8",
+    )
+    original = build_index(str(tmp_path))
+    serialized_modules = [
+        serialize_parsed_module(indexed.module)
+        for indexed in original.files
+        if indexed.module is not None
+    ]
+    assert all(
+        "code" not in symbol and "signature" not in symbol
+        for module in serialized_modules
+        for symbol in module["symbols"]
+    ), "the cache stores resolution metadata, not duplicate source code"
+    cached_modules = [deserialize_parsed_module(module) for module in serialized_modules]
+    provider.write_text("def new_handler():\n    return True\n", encoding="utf-8")
+    parsed_paths = []
+    extract_module = code_indexer.extract_module
+
+    def record_parse(path, source):
+        parsed_paths.append(path)
+        return extract_module(path, source)
+
+    monkeypatch.setattr(code_indexer, "extract_module", record_parse)
+    incremental = build_incremental_index(str(tmp_path), ["app/provider.py"], cached_modules)
+    caller = ("app/consumer.py", "handle")
+
+    assert parsed_paths == ["app/provider.py"], "unchanged source files use their cached parse data"
+    assert [indexed.path for indexed in incremental.files] == ["app/provider.py"]
+    assert not any(edge.src == caller and edge.kind == "calls" for edge in incremental.resolution.edges)
+    assert any(call.src == caller and call.name == "old_handler" for call in incremental.resolution.unresolved)
+    print("OK - only changed files are parsed and callers resolve against updated symbols")
+
+
 # Records statements; every INSERT ... RETURNING id gets the next id.
 class FakeConnection:
 
@@ -100,6 +146,11 @@ def test_write_index_replaces_the_repo_index_and_marks_the_commit_last(tmp_path)
     edge_rows = next(params for kind, sql, params in connection.statements if kind == "EXECUTEMANY" and "edges" in sql)
     assert len(edge_rows) == stats.edges and all(isinstance(src, int) for src, _kind, _dst in edge_rows)
     assert (stats.files, stats.parse_errors) == (5, 2)
+    parsed_file_rows = [
+        params for _kind, sql, params in connection.statements
+        if "INSERT INTO files" in sql and params[2] == "python"
+    ]
+    assert parsed_file_rows and parsed_file_rows[0][6].obj["path"] == parsed_file_rows[0][1]
     print(f"OK - one transaction, delete then insert, indexed_sha last: {stats}")
 
 

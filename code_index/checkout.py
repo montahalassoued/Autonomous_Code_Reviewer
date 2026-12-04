@@ -45,6 +45,17 @@ def checkout_commit(repo_full_name: str, sha: str, checkouts_root: str, token: s
     return path
 
 
+def changed_paths(repo_path: str, before_sha: str, after_sha: str, token: str | None = None) -> list[str]:
+    if not COMMIT_SHA.fullmatch(before_sha) or not COMMIT_SHA.fullmatch(after_sha):
+        raise ValueError("incremental indexing requires full commit SHAs")
+    repo = git.Repo(repo_path)
+    remote_url = repo.remotes.origin.url
+    with repo.git.custom_environment(**git_auth_environment(remote_url, token)):
+        repo.git.fetch("--depth", "1", "--no-tags", "origin", before_sha)
+    changed = repo.git.diff("-z", "--name-only", "--no-renames", before_sha, after_sha)
+    return [path for path in changed.split("\0") if path]
+
+
 def remove_checkout(path: Path) -> None:
     for folder, _, files in os.walk(path):
         for file_name in files:

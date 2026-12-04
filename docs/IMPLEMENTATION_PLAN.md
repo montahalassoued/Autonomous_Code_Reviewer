@@ -195,9 +195,9 @@ Kept for history: the retriever, Chroma and reranker items below refer to code r
 **Changes:**
 - Apply a push's symbol diff to Postgres in one transaction, **after** the review is posted, then set `repos.indexed_sha = after`. A failure rolls back.
 - Before each push review, check `indexed_sha == before`; if not, sync the index to `before` first (repairs missed or failed updates).
-- Only new or changed symbols (by `content_hash`) are re-parsed and re-linked; deleted symbols cascade their edges; a rename keeps the embedding if any.
-- A `repos.schema_version` mismatch triggers a full rebuild (also how `norm_hash` or embeddings get added later).
-- The worker no longer re-ingests the repo in memory at startup: it reads Postgres, so it is ready in seconds.
+- **Implemented in part:** cached parsed-module metadata lets the worker reparse only changed paths; changed file rows, repository-wide re-resolved edges, unresolved calls and `indexed_sha` are written in one transaction. Deleted paths cascade their symbols.
+- A `repos.schema_version` mismatch triggers a full rebuild (also how `norm_hash` or embeddings get added later); an unavailable indexed base commit also logs and falls back to a full rebuild.
+- **Remaining:** after a successful main-branch review, advance the index to the pushed head; optimize relationship updates to only affected modules. Current incremental sync still re-resolves all cached modules to preserve cross-file correctness.
 
 **Agents:** ai-engineer and webhook-engineer (docker-expert and devops-engineer for storage).
 

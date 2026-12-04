@@ -7,8 +7,12 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from db.migration_runner import apply_migrations  # noqa: E402 - .env must be loaded before DATABASE_URL is read
-from code_index.code_indexer import build_index  # noqa: E402
-from code_index.index_writer import write_index  # noqa: E402
+from code_index.code_indexer import (
+    build_incremental_index,
+    build_index,
+    deserialize_parsed_module,
+)  # noqa: E402
+from code_index.index_writer import INDEXER_SCHEMA_VERSION, write_incremental_index, write_index  # noqa: E402
 from eval.review_harness.postgres_index_fixture import PostgresIndexFixture  # noqa: E402
 from review.context.context_builder import build_context  # noqa: E402
 
@@ -69,7 +73,9 @@ def test_index_is_written_and_queryable(connection, tmp_path):
     stats = write_index(connection, repo, "a" * 40, build_index(build_repo(tmp_path)))
     repo_id = repo_id_of(connection, repo)
 
-    assert connection.execute("SELECT indexed_sha, schema_version FROM repos WHERE id = %s", (repo_id,)).fetchone() == ("a" * 40, 1)
+    assert connection.execute("SELECT indexed_sha, schema_version FROM repos WHERE id = %s", (repo_id,)).fetchone() == (
+        "a" * 40, INDEXER_SCHEMA_VERSION,
+    )
     callers = sorted(connection.execute(CALLERS_SQL, (repo_id, "verify", "calls")).fetchall())
     assert callers == [("AuthService.login",), ("test_verify",)]
     assert connection.execute(CALLERS_SQL.replace("caller.id = edges.src_id", "caller.id = edges.dst_id").replace(
@@ -96,6 +102,48 @@ def test_reindexing_the_same_commit_gives_the_same_rows(connection, tmp_path):
 
     assert first == second and symbols == first.symbols, "a full rebuild replaces rows, it never duplicates them"
     print("OK - a second full index replaces the first one")
+
+
+def test_incremental_write_relinks_edges_and_keeps_unchanged_files(connection, tmp_path):
+    repo = f"test/{uuid.uuid4().hex[:12]}"
+    repo_path = build_repo(tmp_path)
+    first_index = build_index(repo_path)
+    try:
+        write_index(connection, repo, "a" * 40, first_index)
+        cached_modules = [
+            deserialize_parsed_module(row[0])
+            for row in connection.execute(
+                "SELECT parsed_module FROM files JOIN repos ON repos.id = files.repo_id "
+                "WHERE repos.full_name = %s AND files.language = 'python' ORDER BY files.path",
+                (repo,),
+            ).fetchall()
+        ]
+        (tmp_path / "app" / "service.py").write_text(
+            "class AuthService:\n    def login(self, name):\n        return validate(name)\n\n"
+            "def validate(name):\n    return bool(name)\n",
+            encoding="utf-8",
+        )
+        changed_paths = ["app/service.py"]
+        incremental = build_incremental_index(repo_path, changed_paths, cached_modules)
+        stats = write_incremental_index(connection, repo, "b" * 40, changed_paths, incremental)
+        repo_id = repo_id_of(connection, repo)
+
+        assert connection.execute(
+            "SELECT indexed_sha, schema_version FROM repos WHERE id = %s", (repo_id,),
+        ).fetchone() == ("b" * 40, INDEXER_SCHEMA_VERSION)
+        callers = connection.execute(CALLERS_SQL, (repo_id, "validate", "calls")).fetchall()
+        assert callers == [("AuthService.login",)]
+        unresolved = connection.execute(
+            "SELECT unresolved_calls.name FROM unresolved_calls "
+            "JOIN symbols ON symbols.id = unresolved_calls.src_id "
+            "JOIN files ON files.id = symbols.file_id WHERE files.repo_id = %s",
+            (repo_id,),
+        ).fetchall()
+        assert ("verify",) in unresolved, "unchanged callers are re-resolved against the updated module"
+        assert stats.files == 2, "unchanged files remain in the index"
+        print("OK - changed files update atomically and unchanged files get fresh edges")
+    finally:
+        connection.execute("DELETE FROM repos WHERE full_name = %s", (repo,))
 
 
 def test_postgres_context_reader_builds_context_and_cleans_fixture(connection, tmp_path):

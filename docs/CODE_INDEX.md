@@ -28,7 +28,7 @@ The semantic pipeline (Gemini context sentences, Voyage embeddings in ChromaDB, 
 
 The code index and context builder now use PostgreSQL end to end:
 
-1. Before each review, `code_index.repository_sync` reads the default branch SHA from GitHub and checks `repos.indexed_sha` and `schema_version` under a per-repository PostgreSQL advisory lock. If either is stale, it checks out that branch into a temporary directory and rebuilds the index in one transaction; synchronization errors fail the job instead of silently reviewing without repository context. A current main-branch push syncs to its `before` SHA so the review sees the pre-push index.
+1. Before each review, `code_index.repository_sync` reads the default branch SHA from GitHub and checks `repos.indexed_sha` and `schema_version` under a per-repository PostgreSQL advisory lock. A stale index uses `git diff` to identify changed paths, reparses only those files, and re-resolves repository relationships from cached parsed-module metadata. Changed file rows, edges, unresolved calls and the indexed SHA are written in one transaction. A first index, schema-version mismatch, missing parser metadata or unavailable base commit falls back to a full rebuild; synchronization errors fail the job instead of silently reviewing without repository context. A current main-branch push syncs to its `before` SHA so the review sees the pre-push index.
 2. The worker checks out the event's repository at the reviewed commit (`app/repo_checkouts.py`) and creates a `PostgresCodeIndex` scoped to that repository. Its bounded read-only tools query PostgreSQL; the deterministic builder selects changed symbols and one-hop callers/callees for `review_context`.
 3. `eval.context_quality` and `eval.review_eval` write their fixture checkout to a uniquely named temporary PostgreSQL repo, use the same reader, and remove that row afterward. Unit tests mock individual query results and do not require a database.
 
@@ -49,4 +49,4 @@ Set `DATABASE_URL` and `NEO4J_PASSWORD`; `NEO4J_URI`, `NEO4J_USERNAME`, and `NEO
 
 Do not treat one local run as a database decision. Compare multiple representative repository sizes and repeat runs; result parity must pass before interpreting the latency table.
 
-**What comes next** (see [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md), Phase 6): replace full rebuilds on default-branch changes with incremental synchronization.
+**What comes next** (see [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md), Phase 6): avoid recomputing every relationship and advance the index to a reviewed main-branch push after posting.

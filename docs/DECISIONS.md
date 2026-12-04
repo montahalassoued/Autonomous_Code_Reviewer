@@ -22,6 +22,7 @@ Older entries mention five domain agents, a retriever and Chroma: the reasoning 
 - Bounded per-agent tools (max 3 calls) over a prepared context only: agents can check guards, callers and tests
 - Index mirrors `main` only, PR code is an in-memory overlay: no cleanup, no cross-PR leakage
 - Per-repository PostgreSQL advisory lock for index rebuilds: concurrent workers cannot overwrite the shared index out of order
+- Persist parsed-module metadata over reparsing every file: changed files only, while cross-file relationships remain correct
 - Review before index update: the review sees the true "before", a failed review never corrupts the index
 - Push coalescing over one review per push: fewer LLM calls, one review of the whole range
 - `reviews` table over Azure Table dedupe: dedupe, status and metrics in one row (supersedes the Table claim)
@@ -734,4 +735,8 @@ The alternatives were to keep parallel requests and accept partial reviews, or m
 
 ## Why main-index rebuilds use a per-repository PostgreSQL advisory lock
 
-The worker rebuilds a repository's single default-branch index when its SHA or indexer schema is stale. Without serialization, two workers could build different revisions concurrently and let an older full replacement overwrite a newer index. A PostgreSQL advisory lock keyed by repository serializes the freshness check and rebuild across worker processes; after taking the lock, the worker reads the current branch revision. Per-commit snapshots were rejected because the existing design deliberately keeps one main index and leaves PR code out of shared storage. The trade-off is that syncs for the same repository wait while a checkout is parsed; Phase 6 will replace full rebuilds with incremental updates.
+The worker synchronizes a repository's single default-branch index when its SHA or indexer schema is stale. Without serialization, two workers could build different revisions concurrently and let an older replacement overwrite a newer index. A PostgreSQL advisory lock keyed by repository serializes the freshness check and update across worker processes; after taking the lock, the worker reads the current branch revision. Per-commit snapshots were rejected because the existing design deliberately keeps one main index and leaves PR code out of shared storage. The trade-off is that syncs for the same repository wait while a checkout is parsed; incremental parsing now reduces that work, while repository-wide edge resolution remains.
+
+## Why incremental sync caches parsed modules but re-resolves all relationships
+
+`code_index.repository_sync` previously parsed and rewrote every file whenever the default branch moved. The indexer now stores each Python module's imports, symbol calls and base classes as JSONB in `files.parsed_module`; a changed-path diff reparses only those files, and `002_parsed_module_cache.sql` plus indexer schema version 2 cause existing indexes to rebuild once. All cached modules are passed through `resolve_repository`, and edges are replaced with the changed file rows in one transaction, so a changed definition can update callers in other files. Re-resolving only affected edges was deferred because imports, re-exports, inheritance and unique-name resolution can make dependency changes indirect; the current approach trades some graph-resolution and edge-write work for a smaller correctness surface while removing repeated tree-sitter parsing.
