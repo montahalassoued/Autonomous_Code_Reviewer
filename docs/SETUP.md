@@ -22,14 +22,14 @@ Step-by-step for every account.
 
 ## 3) Langfuse (tracing + LLM evaluation, open source)
 
-Planned for Phase 3: no code sends traces yet, so you can skip this section for now.
+The worker sends review traces when both project keys are set. The whole-review evaluation also supports opt-in traces and scores with `--langfuse`.
 
-1. Pick where Langfuse runs:
-   - **Langfuse Cloud:** sign up at https://cloud.langfuse.com. This is the easiest option.
-   - **Self-hosted:** run Langfuse with its official Docker Compose setup (see the Langfuse docs, "Self-hosting").
-2. Create a project named `autonomous-code-reviewer`.
-3. In the project settings, create API keys, then copy `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`.
-4. Set `LANGFUSE_HOST` to the cloud URL for your region, or to your self-hosted URL.
+1. Run Langfuse locally with the [official Docker Compose guide](https://langfuse.com/self-hosting/deployment/docker-compose), then open `http://localhost:3000`.
+2. Sign up, create an organization and a project named `autonomous-code-reviewer`, and create project API keys.
+3. Set `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, and `LANGFUSE_BASE_URL=http://localhost:3000` in the reviewer project's `.env`.
+4. Run `venv/Scripts/python.exe -m eval.review_eval --only sec_sql_injection_search --langfuse` to send one case to your local instance.
+
+The evaluation sends fixture prompts and model outputs to the configured Langfuse server. Self-host locally if those traces must stay on your machine; the evaluator still uses Groq for uncached calls.
 
 ---
 

@@ -29,6 +29,14 @@ def get_pull_request_head(repo_full_name: str, pr_number: int) -> tuple[str, str
     return pull_request.state, pull_request.head.sha
 
 
+# The repo's default branch and its current commit, used to keep structural context fresh.
+def get_default_branch_revision(repo_full_name: str) -> tuple[str, str]:
+    repo = _build_github_client().get_repo(repo_full_name)
+    branch_name = repo.default_branch
+    branch = repo.get_branch(branch_name)
+    return branch_name, branch.commit.sha
+
+
 # A pull request's unified diff, and the files GitHub sent without a patch (binary, or too large to diff).
 @dataclass(frozen=True)
 class PullRequestDiff:

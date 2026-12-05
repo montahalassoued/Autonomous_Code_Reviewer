@@ -22,6 +22,13 @@ venv/Scripts/python.exe -m eval.llm_benchmark --replay <model_a>.json <model_b>.
 ```
 
 Real runs make **API calls**, so the user runs them. Before giving the command, say how many calls it makes (cases × models × runs) minus what the cache (`eval/cache/`, gitignored) already holds; `--fresh` ignores the cache. A replay costs nothing and is how a scoring or label change is checked.
+The benchmark uses `AGENT_MAX_OUTPUT_TOKENS` for both the provider request and cache key (default 4096). To measure production's 3000-token cap, set it for the run:
+
+```bash
+AGENT_MAX_OUTPUT_TOKENS=3000 venv/Scripts/python.exe -m eval.llm_benchmark --models groq:openai/gpt-oss-120b --runs 3
+```
+
+Changing the cap causes a fresh answer for each case/run because the old output-cap answers are not equivalent.
 
 ## Whole reviews: `eval/review_eval.py` (Phase 1)
 

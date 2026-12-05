@@ -1,12 +1,13 @@
 import argparse
 import hashlib
 import os
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Any
 
 from code_index.call_resolver import Resolution, resolve_repository
 from code_index.file_classifier import MAX_TEXT_FILE_BYTES, SKIPPED_DIRS, language_of
-from code_index.symbol_extractor import ParsedModule, extract_module
+from code_index.symbol_extractor import CallSite, ImportedName, ParsedModule, ParsedSymbol, extract_module
 
 
 MAX_PYTHON_FILE_BYTES = 1_000_000
@@ -23,11 +24,49 @@ class IndexedFile:
     module: ParsedModule | None = None
 
 
-# Everything the writer stores for one commit of the repo.
+# Parsed files and repository relationships supplied to the index writer.
 @dataclass
 class CodeIndex:
     files: list[IndexedFile]
     resolution: Resolution
+
+
+def serialize_parsed_module(module: ParsedModule) -> dict[str, Any]:
+    return {
+        "path": module.path,
+        "module_name": module.module_name,
+        "parse_error": module.parse_error,
+        "imports": [asdict(imported) for imported in module.imports],
+        "symbols": [
+            {
+                "name": symbol.name,
+                "qualified_name": symbol.qualified_name,
+                "kind": symbol.kind,
+                "parent": symbol.parent,
+                "calls": [asdict(call) for call in symbol.calls],
+                "bases": [asdict(base) for base in symbol.bases],
+                "has_opaque_base": symbol.has_opaque_base,
+            }
+            for symbol in module.symbols
+        ],
+    }
+
+
+def deserialize_parsed_module(data: dict[str, Any]) -> ParsedModule:
+    symbols = []
+    for symbol_data in data["symbols"]:
+        symbol = dict(symbol_data)
+        symbol["calls"] = [CallSite(**call) for call in symbol["calls"]]
+        symbol["bases"] = [CallSite(**base) for base in symbol["bases"]]
+        symbol.update(signature=None, start_line=1, end_line=1, code="")
+        symbols.append(ParsedSymbol(**symbol))
+    return ParsedModule(
+        path=data["path"],
+        module_name=data["module_name"],
+        symbols=symbols,
+        imports=[ImportedName(**imported) for imported in data["imports"]],
+        parse_error=data["parse_error"],
+    )
 
 
 def _repo_files(repo_root: Path):
@@ -60,6 +99,18 @@ def _index_file(path: Path, relative_path: str, language: str) -> IndexedFile | 
     return IndexedFile(relative_path, language, content_hash, parse_error=module.parse_error, module=module)
 
 
+def _index_repository_file(repo_root: Path, relative_path: str) -> IndexedFile | None:
+    path = repo_root / relative_path
+    try:
+        path.resolve().relative_to(repo_root)
+    except ValueError:
+        return None
+    if path.is_symlink() or not path.is_file():
+        return None
+    language = language_of(relative_path)
+    return _index_file(path, relative_path, language) if language else None
+
+
 # Parses a checkout into files, symbols and resolved edges; no database, no LLM.
 def build_index(repo_path: str) -> CodeIndex:
     repo_root = Path(repo_path).resolve()
@@ -71,6 +122,24 @@ def build_index(repo_path: str) -> CodeIndex:
             files.append(indexed)
     modules = [indexed.module for indexed in files if indexed.module is not None]
     return CodeIndex(files, resolve_repository(modules))
+
+
+def build_incremental_index(
+    repo_path: str, changed_paths: list[str], cached_modules: list[ParsedModule],
+) -> CodeIndex:
+    repo_root = Path(repo_path).resolve()
+    modules_by_path = {module.path: module for module in cached_modules}
+    changed_files = []
+    for relative_path in sorted(set(changed_paths)):
+        modules_by_path.pop(relative_path, None)
+        indexed = _index_repository_file(repo_root, relative_path)
+        if indexed is None:
+            continue
+        changed_files.append(indexed)
+        if indexed.module is not None:
+            modules_by_path[relative_path] = indexed.module
+    modules = [modules_by_path[path] for path in sorted(modules_by_path)]
+    return CodeIndex(changed_files, resolve_repository(modules))
 
 
 def _head_sha(repo_path: str) -> str:
