@@ -13,6 +13,7 @@ Older entries mention five domain agents, a retriever and Chroma: the reasoning 
 - Serial model requests by default over parallel requests: pace Groq free-tier TPM usage and wait through provider backoff, trading latency for more complete reviews
 - One shared agent runner over a copy per agent: one place for parsing, validation and the model setting
 - Langfuse over LangSmith: open source, self-hostable, tracing + evals + prompt versioning, no per-trace cost
+- Langfuse traces without local Prometheus/Grafana: simpler local setup; keep per-review diagnostics, give up aggregate time-series metrics
 - Azure Container Apps webhook server over a GitHub Action: warm worker, multi-repo later, deployment skills
 - Durable queue + separate worker over BackgroundTasks: no lost events, retries, poison queue
 - Postgres code index over Chroma + NetworkX pickle: one store for symbols, edges, reviews and findings, incremental updates
@@ -740,3 +741,9 @@ The worker synchronizes a repository's single default-branch index when its SHA 
 ## Why incremental sync caches parsed modules but re-resolves all relationships
 
 `code_index.repository_sync` previously parsed and rewrote every file whenever the default branch moved. The indexer now stores each Python module's imports, symbol calls and base classes as JSONB in `files.parsed_module`; a changed-path diff reparses only those files, and `002_parsed_module_cache.sql` plus indexer schema version 2 cause existing indexes to rebuild once. All cached modules are passed through `resolve_repository`, and edges are replaced with the changed file rows in one transaction, so a changed definition can update callers in other files. Re-resolving only affected edges was deferred because imports, re-exports, inheritance and unique-name resolution can make dependency changes indirect; the current approach trades some graph-resolution and edge-write work for a smaller correctness surface while removing repeated tree-sitter parsing.
+
+## Why Langfuse traces remain without local Prometheus and Grafana
+
+The current Compose stack does not run Prometheus or Grafana, and no active review workflow consumes their metrics. The integration added a Prometheus client, API and worker metrics endpoints, and local scrape/dashboard configuration alongside Langfuse traces. Those metrics endpoints, counters, dependency and dashboard files are removed; the masked, opt-in Langfuse traces remain, as do review status records, health checks and operational logs.
+
+The alternative was keeping the stack for aggregate throughput, latency, token and retry dashboards. Trade-off: those time-series views are no longer available locally; if the deployed service needs SLO monitoring or alerting, add metrics against concrete operational requirements rather than retaining unused local infrastructure.

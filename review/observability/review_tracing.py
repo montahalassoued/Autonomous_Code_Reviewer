@@ -77,7 +77,9 @@ def _context_of(observation) -> TraceContext:
 
 # One review's root span; yields a ReviewTrace, or None when tracing is off.
 @contextmanager
-def review_trace(repo_full_name: str, pr_number: int, head_sha: str, job_id: str) -> Iterator["ReviewTrace | None"]:
+def review_trace(repo_full_name: str, pr_number: int, head_sha: str | None, job_id: str, *,
+                 trace_name: str | None = None, session_id: str | None = None,
+                 trace_input: dict | None = None, metadata: dict | None = None) -> Iterator["ReviewTrace | None"]:
     client = tracing_client()
     stack = ExitStack()
     trace = None
@@ -85,11 +87,19 @@ def review_trace(repo_full_name: str, pr_number: int, head_sha: str, job_id: str
         try:
             from langfuse import propagate_attributes
 
+            trace_metadata = {"job_id": job_id}
+            if head_sha is not None:
+                trace_metadata["head_sha"] = head_sha
+            trace_metadata.update(metadata or {})
             stack.enter_context(propagate_attributes(
-                trace_name=f"review {repo_full_name}#{pr_number}", session_id=f"{repo_full_name}#{pr_number}",
-                tags=[repo_full_name], metadata={"head_sha": head_sha, "job_id": job_id}))
+                trace_name=trace_name or f"review {repo_full_name}#{pr_number}",
+                session_id=session_id or f"{repo_full_name}#{pr_number}",
+                tags=[repo_full_name], metadata=trace_metadata))
             span = stack.enter_context(client.start_as_current_observation(
-                name="review", as_type="chain", input={"repo": repo_full_name, "pr": pr_number, "head_sha": head_sha}))
+                name="review", as_type="chain",
+                input=trace_input if trace_input is not None else {
+                    "repo": repo_full_name, "pr": pr_number, "head_sha": head_sha,
+                }))
             trace = ReviewTrace(span)
         except Exception:
             logger.warning("Langfuse review trace could not start", exc_info=True)
@@ -123,6 +133,14 @@ class ReviewTrace:
             "tokens_in": final_state.get("tokens_in", 0),
             "tokens_out": final_state.get("tokens_out", 0),
         })
+
+
+def record_trace_scores(trace_id: str, scores: dict[str, float]) -> None:
+    client = tracing_client()
+    if client is None:
+        return
+    for name, value in scores.items():
+        _safely(client.create_score, name=name, value=float(value), trace_id=trace_id, data_type="NUMERIC")
 
 
 # A child observation (an agent, an LLM call, a tool call) of a traced review; a no-op without a trace.

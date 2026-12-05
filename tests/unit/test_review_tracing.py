@@ -7,7 +7,13 @@ import pytest
 from review.observability import review_tracing
 from review.agents.agent_runner import run_agent
 from review.agents.security.agent import SECURITY_AGENT
-from review.observability.review_tracing import is_tracing_configured, mask_secrets, review_trace, traced_step
+from review.observability.review_tracing import (
+    is_tracing_configured,
+    mask_secrets,
+    record_trace_scores,
+    review_trace,
+    traced_step,
+)
 
 
 FINDING = {"severity": "HIGH", "file_path": "app/x.py", "line_number": 1, "title": "SQL injection",
@@ -33,7 +39,7 @@ class FakeObservation:
 class FakeLangfuse:
 
     def __init__(self, fail: bool = False) -> None:
-        self.fail, self.observations = fail, []
+        self.fail, self.observations, self.scores = fail, [], []
 
     def start_observation(self, *, trace_context, name, as_type, **fields):
         if self.fail:
@@ -51,6 +57,9 @@ class FakeLangfuse:
 
     def named(self, name: str) -> FakeObservation:
         return next(observation for observation in self.observations if observation.name == name)
+
+    def create_score(self, **score) -> None:
+        self.scores.append(score)
 
 
 # A Groq stand-in that answers with one finding and token counts.
@@ -127,6 +136,15 @@ def test_the_review_trace_records_the_outcome_and_marks_errors(langfuse):
         with review_trace("o/r", 7, "abc123", "job-2"):
             raise RuntimeError("every review agent failed")
     assert langfuse.observations[-1].fields["level"] == "ERROR", "a failed review is visible as an error trace"
+
+
+def test_trace_scores_are_sent_as_numeric_scores(langfuse):
+    record_trace_scores("trace-1", {"review_eval_review_quality": 0.75})
+
+    assert langfuse.scores == [{
+        "name": "review_eval_review_quality", "value": 0.75, "trace_id": "trace-1", "data_type": "NUMERIC",
+    }]
+    print("OK - evaluation scores are linked to their Langfuse trace")
 
 
 def test_review_trace_yields_none_when_tracing_is_off(monkeypatch):

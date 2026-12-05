@@ -1,12 +1,14 @@
 import json
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace, TracebackType
 
 import pytest
 
+from eval import review_eval
 from eval.benchmark.call_cache import CallCache
 from eval.benchmark.dataset_schema import AGENT_RULES
-from eval.review_eval import evaluation_budgets, run_eval
+from eval.review_eval import evaluation_budgets, run_eval, trace_scores
 from eval.review_harness.case_builder import FIXTURE_REPO, apply_edits, load_review_cases
 from eval.review_harness.recorded_client import CallNotRecorded, RecordedGroq
 from eval.review_harness.review_report import format_review_markdown, review_costs, summarize_review_records
@@ -123,6 +125,16 @@ class FakePostgresIndexFixture:
         return empty_query_result_index()
 
 
+class FakeReviewTrace:
+
+    def __init__(self, trace_id: str) -> None:
+        self.context = {"trace_id": trace_id, "parent_span_id": f"span-{trace_id}"}
+        self.outcomes = []
+
+    def record_outcome(self, final_state: dict, status: str) -> None:
+        self.outcomes.append((final_state, status))
+
+
 def test_a_tool_use_failed_answer_is_recorded_and_replayed_as_the_same_error(tmp_path):
     cache = CallCache(tmp_path / "calls.jsonl")
     request = {"model": "m", "temperature": 0.1, "max_completion_tokens": 10, "tool_choice": "none",
@@ -163,6 +175,60 @@ def test_a_whole_review_is_scored_per_category_and_as_posted(tmp_path, monkeypat
     assert "| review |" in report and "clean_docs_only" in report
     assert "3000 output tokens per call; 12000 context characters" in report
     print("OK - the production graph runs on the fixture and is scored per category and per review")
+
+
+def test_langfuse_eval_records_one_trace_and_scores_per_case(tmp_path, monkeypatch):
+    cases = [case for case in load_review_cases() if case["id"] in ("sec_sql_injection_search", "clean_docs_only")]
+    live = FakeLiveGroq([SQL_FINDING])
+    traces, score_batches = [], []
+
+    @contextmanager
+    def fake_review_trace(*args, **kwargs):
+        trace = FakeReviewTrace(f"trace-{len(traces) + 1}")
+        traces.append({"args": args, "kwargs": kwargs, "trace": trace})
+        yield trace
+
+    monkeypatch.setattr("eval.review_eval.PostgresIndexFixture", FakePostgresIndexFixture)
+    monkeypatch.setattr(review_eval, "review_trace", fake_review_trace)
+    monkeypatch.setattr(review_eval, "record_trace_scores",
+                        lambda trace_id, scores: score_batches.append((trace_id, scores)))
+
+    records, _totals = run_eval(cases, runs=1, label="selfhosted", cache=CallCache(tmp_path / "calls.jsonl"),
+                                live_client=lambda: live, langfuse_enabled=True)
+
+    assert len(traces) == len(cases) == len(score_batches), "each evaluated case should have its own trace and scores"
+    assert traces[0]["kwargs"]["trace_name"] == "review eval sec_sql_injection_search"
+    assert traces[0]["kwargs"]["metadata"]["evaluation"] == "review_eval"
+    assert traces[0]["trace"].outcomes[0][1] == "evaluated"
+    assert score_batches[0][0] == "trace-1"
+    assert score_batches[0][1]["review_eval_security_quality"] == 1.0
+    assert score_batches[0][1]["review_eval_review_case_recall"] == 1.0
+    assert len(records) == 8, "each case should still be scored for all three agents and the posted review"
+    print("OK - Langfuse receives a trace and per-case scores without changing local eval results")
+
+
+def test_langfuse_case_scores_use_per_case_precision_and_recall():
+    scores = trace_scores([{
+        "agent": "security", "score": 0.5, "required": 2, "tp": 1, "tp_strict": 1,
+        "noise": 1, "duplicates": 0, "forbidden": 0, "clean": False, "clean_strict_pass": False,
+    }])
+
+    assert scores["review_eval_security_quality"] == 0.5
+    assert scores["review_eval_security_case_precision"] == 0.5
+    assert scores["review_eval_security_case_recall"] == 0.5
+    assert scores["review_eval_security_case_strict_recall"] == 0.5
+    assert scores["review_eval_security_clean_strict_pass"] == 0.0
+    print("OK - Langfuse case scores preserve the review scorer's finding counts")
+
+
+def test_langfuse_eval_requires_project_keys(monkeypatch):
+    monkeypatch.delenv("LANGFUSE_PUBLIC_KEY", raising=False)
+    monkeypatch.delenv("LANGFUSE_SECRET_KEY", raising=False)
+    monkeypatch.setenv("LANGFUSE_TRACING_ENABLED", "false")
+
+    with pytest.raises(SystemExit, match="requires LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY"):
+        review_eval.configure_langfuse_for_eval(True)
+    print("OK - --langfuse refuses to run without project API keys")
 
 
 def test_an_allowed_finding_with_an_agent_applies_to_that_category_only():
