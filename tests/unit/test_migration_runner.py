@@ -72,6 +72,13 @@ def test_initial_schema_creates_every_table():
     print("OK - the initial migration creates the 7 tables and the dedupe key")
 
 
+def test_incremental_index_migration_adds_parsed_module_cache():
+    migrations = dict(list_migrations(MIGRATIONS_DIR))
+
+    assert "ALTER TABLE files ADD COLUMN parsed_module JSONB" in migrations["002_parsed_module_cache"]
+    print("OK - incremental indexing has a persisted parser metadata column")
+
+
 def test_findings_table_stores_every_finding_field():
     schema = dict(list_migrations(MIGRATIONS_DIR))["001_initial_schema"]
     table = schema.split("CREATE TABLE findings (", 1)[1].split(");", 1)[0]

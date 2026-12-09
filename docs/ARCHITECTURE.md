@@ -14,8 +14,8 @@ The diff is the input under review. **Context** is what the agents need from the
 | Webhook API | Verify the HMAC signature, apply event rules, insert the `reviews` row (dedupe), enqueue a job, answer 202 | `app/api/webhook.py`, `app/main.py` |
 | Job queue | Durable hand-off between API and worker (Azure Storage Queue, visibility timeout, poison queue) | `app/jobs/` |
 | Worker | Runs one review at a time, then updates the index on pushes to `main` | `app/worker.py` |
-| Code index | Postgres: a derived, structural map of `main` (symbols, edges, reviews, findings). Git stays the source of truth | `db/` (schema + migration runner; the worker writes `reviews`, the indexer CLI run by hand writes `repos`, `files`, `symbols`, `edges` and `unresolved_calls`) |
-| Indexer | tree-sitter parse, symbol extraction, call resolution, test linking. No LLM | `code_index/` (`symbol_extractor`, `call_resolver`, `code_indexer`, `index_writer`) |
+| Code index | Postgres: a derived, structural map of the default branch (symbols, edges, reviews, findings). Git stays the source of truth | `db/` (schema + migration runner; the worker synchronizes `repos`, `files`, `symbols`, `edges` and `unresolved_calls`) |
+| Indexer | tree-sitter parse, cached module metadata, symbol extraction, call resolution and test linking. No LLM | `code_index/` (`repository_sync`, `symbol_extractor`, `call_resolver`, `code_indexer`, `index_writer`) |
 | Analysis | Triage, symbol diff, context builder | `review/context/` and `review/diff/` |
 | Review graph | LangGraph: build_context → optional context subagent → 3 agents → synthesizer | `review/pipeline/` (`review/agents/` for the 3 agents) |
 | GitHub client | Diffs, PR metadata, inline review, summary upsert, commit comments | `tools/github_tools.py` |
@@ -83,7 +83,7 @@ The index is derived from `main` and can always be rebuilt from git. Raw files a
 
 ```text
 repos(id, full_name, default_branch, indexed_sha, schema_version)   both NULL until the first index
-files(id, repo_id, path, language, content_hash, content NULL for Python, parse_error)
+files(id, repo_id, path, language, content_hash, content NULL for Python, parse_error, parsed_module JSONB)
 symbols(id, file_id, name, qualified_name, kind[function|method|class_header|module], parent_id,
         signature, start_line, end_line, code, content_hash)
         UNIQUE (file_id, qualified_name), INDEX (name), INDEX (parent_id)
@@ -108,7 +108,7 @@ The call graph is the PostgreSQL `edges` table. There is no NetworkX runtime pat
 - `content_hash` is the hash of the code, stored in `symbols`; `norm_hash` is the hash of the code without comments, docstrings and whitespace, computed in memory by the symbol diff (not stored).
 - Calls are matched on the bare `symbols.name` (a call site only knows `login(...)`) and resolve in this order: `self`/`cls` method (including base classes) → imported name → same file → name unique in the repo → otherwise a row in `unresolved_calls`. Never guess.
 - Tests are linked with `tested_by` edges (`src` = the code under test, `dst` = the test). Import edges start from the importing file's `<module>` symbol.
-- A full index runs only on first install or a `schema_version` change; otherwise it is incremental by `content_hash`.
+- A full index runs on first install, a `schema_version` change or an unavailable base commit; otherwise Git's changed paths select files to reparse. Cached module metadata is used to re-resolve relationships, and the changed rows plus `indexed_sha` update transactionally.
 
 ## Context assembly (deterministic)
 

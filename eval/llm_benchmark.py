@@ -19,7 +19,7 @@ from eval.benchmark.dataset_schema import case_fingerprint, file_sha256, load_ag
 from eval.benchmark.metrics import summarize
 from eval.benchmark.report import format_markdown
 from eval.benchmark.scoring import AGENT_SPECS, SCORER_VERSION, score_case
-from review.agents.agent_runner import AGENT_MAX_OUTPUT_TOKENS, AGENT_TEMPERATURE
+from review.agents.agent_runner import AGENT_TEMPERATURE, agent_max_output_tokens
 from review.agents.prompt_assembler import fill_prompt
 from review.llm.llm_client import (MAX_PROVIDER_WAIT_S, QUOTA_EXHAUSTED, build_provider_client, is_quota_exhausted,
                                is_request_too_large, provider_retry_delay_s, split_model)
@@ -123,7 +123,7 @@ def _wait_for_provider(retry_state) -> float:
 def _call_chat(provider: str, model_name: str, prompt: str, temperature: float | None) -> tuple[str, int, int, str | None]:
     client = build_provider_client(provider)
     kwargs = {"temperature": temperature} if temperature is not None else {}
-    kwargs["max_completion_tokens"] = AGENT_MAX_OUTPUT_TOKENS
+    kwargs["max_completion_tokens"] = agent_max_output_tokens()
     response = client.chat.completions.create(
         model=model_name,
         messages=[{"role": "user", "content": prompt}],
@@ -149,7 +149,7 @@ def _call_gemini(_provider: str, model_name: str, prompt: str, temperature: floa
     from google.genai import types
 
     client = _build_gemini_client()
-    config = types.GenerateContentConfig(temperature=temperature, max_output_tokens=AGENT_MAX_OUTPUT_TOKENS)
+    config = types.GenerateContentConfig(temperature=temperature, max_output_tokens=agent_max_output_tokens())
     response = client.models.generate_content(model=model_name, contents=prompt, config=config)
     usage = response.usage_metadata
     candidates = getattr(response, "candidates", None) or []
@@ -245,11 +245,12 @@ def run_benchmark(
     cache: CallCache | None = None,
 ) -> list[dict]:
     records = []
+    output_token_cap = agent_max_output_tokens()
     for model in models:
         quota_spent = False
         for case in cases:
             for run in range(1, runs + 1):
-                key = CallCache.key(model, AGENT_TEMPERATURE, _cache_prompt(case), run, AGENT_MAX_OUTPUT_TOKENS)
+                key = CallCache.key(model, AGENT_TEMPERATURE, _cache_prompt(case), run, output_token_cap)
                 cached = cache.get(key) if cache else None
                 if quota_spent and not cached:
                     continue
@@ -370,6 +371,7 @@ def main() -> None:
         for model in models:
             _split_model_spec(model)  # fail fast on a typo, before any API call
         cache = None if args.fresh else CallCache(DEFAULT_CACHE_PATH)
+        settings["output_token_cap"] = agent_max_output_tokens()
         print(f"Up to {len(cases) * len(models) * args.runs} calls ({len(models)} model(s) x {len(cases)} cases x "
               f"{args.runs} run(s)); cached answers are reused{' (disabled: --fresh)' if args.fresh else ''}.")
         records = run_benchmark(cases, models, args.runs, call_model, args.delay, cache)

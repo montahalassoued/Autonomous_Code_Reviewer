@@ -5,8 +5,8 @@ from eval.benchmark.dataset_schema import load_agent_cases, normalize_case
 from eval.benchmark.metrics import summarize
 from eval.benchmark.report import format_markdown
 from eval.llm_benchmark import (
-    DEFAULT_CASES_PATH, NO_TOOLS_CONTEXT, CallResult, _is_retryable, build_agent_prompt, is_quota_exhausted, provenance,
-    provider_retry_delay_s, replay, run_benchmark,
+    DEFAULT_CASES_PATH, NO_TOOLS_CONTEXT, CallResult, _call_chat, _is_retryable, build_agent_prompt,
+    is_quota_exhausted, provenance, provider_retry_delay_s, replay, run_benchmark,
 )
 
 
@@ -44,8 +44,9 @@ def test_run_summarize_and_report_with_a_fake_model():
     overall = {row["model"]: row for row in summary if row["agent"] == "all"}
     assert overall["groq:good"]["quality"] == 1.0 and overall["groq:good"]["recall"] == 1.0
     assert overall["groq:broken"]["errors"] == 2 and overall["groq:broken"]["quality"] == 0.0
-    markdown = format_markdown(summary, records, {"scorer_version": 2, "runs": 2})
+    markdown = format_markdown(summary, records, {"scorer_version": 2, "runs": 2, "output_token_cap": 3000})
     assert "## Overall" in markdown and "## Per agent" in markdown and "error NotFoundError" in markdown
+    assert "Output token cap: 3000" in markdown
     print("OK - records, summary rows and the Markdown report")
 
 
@@ -58,6 +59,41 @@ def test_cached_answers_cost_no_call(tmp_path):
     assert model.calls == 2, "the second benchmark is served from the cache"
     assert all(record["cached"] for record in second)
     print("OK - a rerun only pays for answers it does not have")
+
+
+def test_benchmark_cache_is_scoped_to_the_configured_output_cap(tmp_path, monkeypatch):
+    cache, model = CallCache(tmp_path / "calls.jsonl"), FakeModel()
+    monkeypatch.setenv("AGENT_MAX_OUTPUT_TOKENS", "3000")
+
+    run_benchmark([SQL_CASE], ["groq:good"], call_fn=model, cache=cache)
+    monkeypatch.setenv("AGENT_MAX_OUTPUT_TOKENS", "4000")
+    second = run_benchmark([SQL_CASE], ["groq:good"], call_fn=model, cache=cache)
+
+    assert model.calls == 2, "a different output cap must not reuse a differently configured answer"
+    assert not second[0]["cached"]
+    print("OK - output-cap changes get distinct cached benchmark answers")
+
+
+def test_groq_benchmark_call_uses_the_configured_output_cap(monkeypatch):
+    from types import SimpleNamespace
+
+    import eval.llm_benchmark as benchmark
+
+    request = {}
+    response = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content="[]"), finish_reason="stop")],
+        usage=SimpleNamespace(prompt_tokens=10, completion_tokens=1),
+    )
+    fake_client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(
+        create=lambda **kwargs: request.update(kwargs) or response
+    )))
+    monkeypatch.setenv("AGENT_MAX_OUTPUT_TOKENS", "3000")
+    monkeypatch.setattr(benchmark, "build_provider_client", lambda _provider: fake_client)
+
+    result = _call_chat("groq", "test-model", "prompt", 0.1)
+
+    assert result[0] == "[]" and request["max_completion_tokens"] == 3000
+    print("OK - benchmark provider requests honor AGENT_MAX_OUTPUT_TOKENS")
 
 
 def test_a_spent_daily_quota_stops_the_model_without_fake_scores():

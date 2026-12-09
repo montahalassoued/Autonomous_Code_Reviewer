@@ -103,6 +103,7 @@ def format_markdown(summary: list[dict], records: list[dict], settings: dict) ->
         "# LLM benchmark results", "",
         f"Scorer v{settings.get('scorer_version')}, dataset `{settings.get('dataset_sha256')}`, "
         f"commit `{settings.get('git_commit') or 'unknown'}`, {settings.get('runs')} run(s).", "",
+        f"Output token cap: {settings.get('output_token_cap', 'not recorded')}.", "",
         "quality: mean case score (buggy: share of required issues found; clean: no blocking false alarm). "
         "recall/precision are micro-averaged over findings; clean strict: no MEDIUM+ noise at all; "
         "legacy: scorer v1 (file + any keyword).", "",
