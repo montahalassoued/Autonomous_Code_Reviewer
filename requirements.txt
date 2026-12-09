@@ -1,5 +1,6 @@
 # --- Orchestration ---
 langgraph>=1.2.0
+langgraph-checkpoint-postgres>=2.0.0
 
 # --- LLMs ---
 groq>=0.37.0                       # Groq SDK - REVIEW_AGENT_MODEL, free tier

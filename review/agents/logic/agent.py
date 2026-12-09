@@ -4,8 +4,7 @@ from review.agents.agent_runner import AgentSpec, build_groq_client as _build_gr
 from review.agents.logic.rules import LOGIC_RULES
 from review.agents.logic.tools.toolset import LOGIC_TOOLS
 from review.agents.prompt_assembler import assemble_prompt
-from review.agents.tools.tool_definition import ToolContext
-from review.pipeline.state import ReviewState
+from review.pipeline.state import ReviewRuntimeContext, ReviewState
 
 
 AGENT_DIR = Path(__file__).parent
@@ -19,6 +18,10 @@ LOGIC_AGENT = AgentSpec(
 
 
 # LangGraph node for the logic agent.
-def logic_node(state: ReviewState, tool_context: ToolContext | None = None) -> dict:
+def logic_node(state: ReviewState, runtime_context: ReviewRuntimeContext | None = None) -> dict:
     # Looked up at call time, so tests can monkeypatch it with a fake client.
-    return run_agent(LOGIC_AGENT, state, _build_groq_client(), tool_context)
+    runtime_context = runtime_context or ReviewRuntimeContext()
+    return run_agent(
+        LOGIC_AGENT, state, _build_groq_client(), runtime_context.tool_context,
+        trace_context=runtime_context.trace_context, review_deadline=runtime_context.review_deadline,
+    )

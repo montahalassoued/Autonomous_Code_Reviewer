@@ -82,10 +82,10 @@ def langfuse(monkeypatch):
     return client
 
 
-def make_state(trace_context=None) -> dict:
+def make_state() -> dict:
     diff = "+++ b/app/x.py\n@@ -0,0 +1 @@\n+query = f\"...\"\n"
     return {"pr_number": 1, "repo_full_name": "o/r", "pr_diff": diff, "changed_files": ["app/x.py"],
-            "review_context": "", "findings": [], "trace_context": trace_context}
+            "review_context": "", "findings": []}
 
 
 def test_tracing_is_off_in_tests_even_with_real_keys_in_env(monkeypatch):
@@ -105,7 +105,9 @@ def test_without_a_trace_every_step_is_a_no_op(langfuse):
 
 
 def test_an_agent_run_becomes_an_agent_span_with_one_generation_inside(langfuse):
-    result = run_agent(SECURITY_AGENT, make_state({"trace_id": "trace-1", "parent_span_id": "span-review"}), FakeGroq())
+    result = run_agent(
+        SECURITY_AGENT, make_state(), FakeGroq(), trace_context={"trace_id": "trace-1", "parent_span_id": "span-review"},
+    )
 
     agent, generation = langfuse.named("security"), langfuse.named("llm call")
     assert len(result["findings"]) == 1
@@ -120,7 +122,9 @@ def test_a_broken_tracing_backend_never_fails_the_review(monkeypatch):
     monkeypatch.setattr(review_tracing, "_client", FakeLangfuse(fail=True))
     monkeypatch.setattr(review_tracing, "_client_built", True)
 
-    result = run_agent(SECURITY_AGENT, make_state({"trace_id": "trace-1", "parent_span_id": "span-review"}), FakeGroq())
+    result = run_agent(
+        SECURITY_AGENT, make_state(), FakeGroq(), trace_context={"trace_id": "trace-1", "parent_span_id": "span-review"},
+    )
 
     assert len(result["findings"]) == 1
 

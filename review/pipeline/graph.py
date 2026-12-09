@@ -2,10 +2,12 @@ import logging
 from pathlib import Path
 from typing import Callable
 
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import StateGraph, START, END
+from langgraph.runtime import Runtime
 from review.agents.agent_runner import AgentFailed, LlmUsage
 from review.agents.tools.tool_definition import ToolContext
-from review.pipeline.state import ReviewState
+from review.pipeline.state import ReviewRuntimeContext, ReviewState
 from review.agents.security.agent import security_node
 from review.agents.logic.agent import logic_node
 from review.agents.quality.agent import quality_node
@@ -26,10 +28,13 @@ class ReviewAgentsUnavailable(RuntimeError):
 
 
 # One failing agent costs its category, not the review: it is recorded and the others still post.
-def isolate_agent_failure(name: str, node: Callable[[ReviewState], dict]) -> Callable[[ReviewState], dict]:
-    def run(state: ReviewState) -> dict:
+def isolate_agent_failure(
+    name: str, node: Callable[[ReviewState, ReviewRuntimeContext], dict],
+) -> Callable[[ReviewState, Runtime[ReviewRuntimeContext]], dict]:
+    def run(state: ReviewState, runtime: Runtime[ReviewRuntimeContext]) -> dict:
         try:
-            return node(state)
+            runtime_context = runtime.context or ReviewRuntimeContext()
+            return node(state, runtime_context)
         except Exception as exc:  # an API error, a timeout or a bug in one agent must not lose the others
             logger.exception("Review agent %s failed; the review will be partial", name)
             usage = exc.usage if isinstance(exc, AgentFailed) else LlmUsage()
@@ -47,19 +52,30 @@ def join_agents_node(state: ReviewState) -> dict:
     return {}
 
 
-# The review's own repo (state["tool_context"], set by the worker per job) wins over the one the graph was built with.
-def with_review_tool_context(node: Callable[..., dict], default_context: ToolContext) -> Callable[[ReviewState], dict]:
-    def run(state: ReviewState) -> dict:
-        return node(state, tool_context=state.get("tool_context") or default_context)
+# The job's runtime context wins over a fixed context used by tests and evaluations.
+def with_review_tool_context(
+    node: Callable[..., dict], default_context: ToolContext,
+) -> Callable[[ReviewState, ReviewRuntimeContext], dict]:
+    def run(state: ReviewState, runtime_context: ReviewRuntimeContext) -> dict:
+        if runtime_context.tool_context is None:
+            runtime_context = ReviewRuntimeContext(
+                tool_context=default_context,
+                trace_context=runtime_context.trace_context,
+                review_deadline=runtime_context.review_deadline,
+            )
+        return node(state, runtime_context=runtime_context)
     return run
 
 
 # Select repository context once from the exact reviewed checkout, before agents fan out.
-def build_review_context_node(default_context: ToolContext, include_context: bool = True) -> Callable[[ReviewState], dict]:
-    def run(state: ReviewState) -> dict:
+def build_review_context_node(
+    default_context: ToolContext, include_context: bool = True,
+) -> Callable[[ReviewState, Runtime[ReviewRuntimeContext]], dict]:
+    def run(state: ReviewState, runtime: Runtime[ReviewRuntimeContext]) -> dict:
         if not include_context:
             return {"review_context": ""}
-        tool_context = state.get("tool_context") or default_context
+        runtime_context = runtime.context or ReviewRuntimeContext()
+        tool_context = runtime_context.tool_context or default_context
         if tool_context.code_index is not None:
             result = build_context(tool_context.code_index, state["pr_diff"])
             return {"review_context": result.rendered}
@@ -67,9 +83,12 @@ def build_review_context_node(default_context: ToolContext, include_context: boo
     return run
 
 
-# Assembles and compiles the StateGraph. graph_index and repo_path: a fixed repo for every review (the eval, tests); the worker passes one per job instead.
-def build_graph(code_index=None, repo_path: str | None = None, include_context: bool = True):
-    graph = StateGraph(ReviewState)
+# Assembles and compiles the StateGraph. The worker passes per-job dependencies through runtime context.
+def build_graph(
+    code_index=None, repo_path: str | None = None, include_context: bool = True,
+    checkpointer: BaseCheckpointSaver | None = None,
+):
+    graph = StateGraph(ReviewState, context_schema=ReviewRuntimeContext)
 
     default_context = ToolContext(repo_root=Path(repo_path) if repo_path else None, code_index=code_index)
     graph.add_node("build_context", build_review_context_node(default_context, include_context))
@@ -93,4 +112,4 @@ def build_graph(code_index=None, repo_path: str | None = None, include_context: 
     graph.add_edge("join_agents", "synthesizer")
     graph.add_edge("synthesizer", END)
 
-    return graph.compile()
+    return graph.compile(checkpointer=checkpointer)

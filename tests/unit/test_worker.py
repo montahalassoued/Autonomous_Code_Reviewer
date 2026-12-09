@@ -1,5 +1,6 @@
 import time
 import threading
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -7,7 +8,15 @@ import pytest
 from app.jobs.models import ReviewJob
 from app.jobs.queue import InMemoryJobQueue
 from app.jobs.review_status import InMemoryReviewStatusStore, ReviewCost, ReviewStatus
-from app.worker import process_one, review_pull_request, run_forever
+from app.worker import (
+    invoke_review_graph,
+    process_one,
+    review_pull_request,
+    review_thread_id,
+    run_forever,
+)
+from review.pipeline.graph import ReviewAgentsUnavailable
+from review.pipeline.state import ReviewRuntimeContext
 from tools.github_tools import (SUMMARY_MARKER, PullRequestDiff, changed_files_in_diff, post_commit_comment,
                                 upsert_summary_comment)
 
@@ -45,6 +54,22 @@ def test_process_one_success_deletes_message():
     clock.now += VISIBILITY_S + 1
     assert queue.receive(1, VISIBILITY_S) == [], "A successful job must be deleted"
     print("OK - success calls review_fn once and deletes the message")
+
+
+def test_process_one_cleans_checkpoint_only_after_queue_ack():
+    queue, _clock, job = make_queue_with_job()
+    actions = []
+    delete_message = queue.delete
+
+    def acknowledge(message):
+        actions.append("queue")
+        delete_message(message)
+
+    queue.delete = acknowledge
+    process_one(queue, lambda _job: None, checkpoint_cleanup=lambda _job: actions.append("checkpoint"))
+
+    assert actions == ["queue", "checkpoint"], "keep checkpoints until the queue acknowledges the job"
+    print("OK - successful jobs delete checkpoints after queue acknowledgement")
 
 
 def failing_review(_job: ReviewJob) -> None:
@@ -115,6 +140,58 @@ def test_review_pull_request_runs_graph_and_upserts(monkeypatch):
     print("OK - review_pull_request invokes the graph and upserts the comment")
 
 
+def test_review_graph_uses_saved_thread_state_for_a_retry():
+    graph = MagicMock()
+    graph.get_state.return_value = SimpleNamespace(values={"review_context": "saved"})
+    graph.invoke.return_value = {"final_review_markdown": "# Review"}
+    checkpointer = MagicMock()
+    job = ReviewJob(repo_full_name="owner/repo", pr_number=7, head_sha="abc123")
+    state = {"pr_diff": "newly fetched"}
+    runtime_context = ReviewRuntimeContext()
+    config = {"configurable": {"thread_id": review_thread_id(job)}}
+
+    invoke_review_graph(graph, state, job, runtime_context, checkpointer)
+
+    graph.invoke.assert_called_once_with(None, config=config, context=runtime_context)
+
+
+def test_review_graph_starts_with_input_when_no_checkpoint_exists():
+    graph = MagicMock()
+    graph.get_state.return_value = SimpleNamespace(values={})
+    graph.invoke.return_value = {"final_review_markdown": "# Review"}
+    checkpointer = MagicMock()
+    job = ReviewJob(repo_full_name="owner/repo", pr_number=7, head_sha="abc123")
+    state = {"pr_diff": "review this"}
+    runtime_context = ReviewRuntimeContext()
+    config = {"configurable": {"thread_id": review_thread_id(job)}}
+
+    invoke_review_graph(graph, state, job, runtime_context, checkpointer)
+
+    graph.invoke.assert_called_once_with(state, config=config, context=runtime_context)
+
+
+def test_review_graph_discards_checkpoint_after_every_agent_fails():
+    graph = MagicMock()
+    graph.get_state.return_value = SimpleNamespace(values={})
+    graph.invoke.side_effect = ReviewAgentsUnavailable("all agents failed")
+    checkpointer = MagicMock()
+    job = ReviewJob(repo_full_name="owner/repo", pr_number=7, head_sha="abc123")
+
+    with pytest.raises(ReviewAgentsUnavailable):
+        invoke_review_graph(graph, {"pr_diff": "review this"}, job, ReviewRuntimeContext(), checkpointer)
+
+    checkpointer.delete_thread.assert_called_once_with(review_thread_id(job))
+
+
+def test_review_thread_id_is_stable_for_the_same_review_and_changes_for_a_new_head():
+    job = ReviewJob(repo_full_name="owner/repo", pr_number=7, head_sha="abc123")
+    retry = ReviewJob(repo_full_name="owner/repo", pr_number=7, head_sha="abc123", job_id="redelivery")
+    next_commit = ReviewJob(repo_full_name="owner/repo", pr_number=7, head_sha="def456")
+
+    assert review_thread_id(job) == review_thread_id(retry)
+    assert review_thread_id(job) != review_thread_id(next_commit)
+
+
 def test_the_review_reads_the_jobs_own_repo_at_its_commit(monkeypatch):
     monkeypatch.setattr("app.worker.get_pr_diff", lambda repo, pr: PullRequestDiff(SMALL_DIFF))
     monkeypatch.setattr("app.worker.get_pull_request_head", lambda repo, pr: ("open", "abc123"))
@@ -127,7 +204,7 @@ def test_the_review_reads_the_jobs_own_repo_at_its_commit(monkeypatch):
     review_pull_request(graph, job, InMemoryReviewStatusStore(), checkouts)
 
     checkouts.tool_context.assert_called_once_with(job)
-    assert graph.invoke.call_args.args[0]["tool_context"] is checkouts.tool_context.return_value
+    assert graph.invoke.call_args.kwargs["context"].tool_context is checkouts.tool_context.return_value
     print("OK - the agents' tools get the job's repo, not a checkout fixed at startup")
 
 
@@ -402,7 +479,7 @@ def test_the_review_gets_a_deadline_under_the_visibility_timeout(monkeypatch):
     review_pull_request(graph, ReviewJob(repo_full_name="owner/repo", pr_number=7, head_sha="abc123"),
                         InMemoryReviewStatusStore())
 
-    deadline = graph.invoke.call_args.args[0]["review_deadline"]
+    deadline = graph.invoke.call_args.kwargs["context"].review_deadline
     assert before + 300 <= deadline <= time.monotonic() + 300
     print("OK - every review carries a deadline the LLM client stops at")
 
@@ -428,7 +505,7 @@ def test_the_trace_records_a_posted_review(monkeypatch):
 
     review = langfuse.named("review")
     assert review.fields["output"]["status"] == "posted" and review.ended
-    assert graph.invoke.call_args.args[0]["trace_context"]["parent_span_id"] == review.id
+    assert graph.invoke.call_args.kwargs["context"].trace_context["parent_span_id"] == review.id
     print("OK - the trace ends after the post and says it was posted")
 
 

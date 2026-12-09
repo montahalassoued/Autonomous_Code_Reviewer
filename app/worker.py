@@ -5,6 +5,7 @@ import threading
 import time
 from typing import Callable
 
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from app.jobs.factory import build_queue, build_review_status
 from app.jobs.models import ReviewJob
 from app.jobs.queue import JobQueue
@@ -13,7 +14,7 @@ from app.jobs.review_status import SKIP_CLOSED, SKIP_NO_CODE, SKIP_SUPERSEDED, R
 from review.diff.diff_budget import fit_diff, max_diff_chars
 from review.observability.review_tracing import flush_tracing, review_trace
 from review.safety.secret_redactor import environment_secret_values, redact_secrets
-from review.pipeline.state import initial_state
+from review.pipeline.state import ReviewRuntimeContext, initial_state
 from review.pipeline.synthesizer import unreviewable_markdown
 from tools.github_auth import check_github_credentials, git_token, github_installation
 from tools.github_tools import (changed_files_in_diff, get_pr_diff, get_pull_request_head, get_push_diff, post_commit_comment,
@@ -48,15 +49,41 @@ def failure_reason(error: BaseException) -> str:
     return redact_secrets(f"{type(error).__name__}: {error}", environment_secret_values())
 
 
+# Stable across queue redeliveries and unique to the repository, target and reviewed commit.
+def review_thread_id(job: ReviewJob) -> str:
+    return f"{job.repo_full_name}:{job.dedupe_key.target}:{job.head_sha}"
+
+
+# Reuse a saved thread on retries; fresh input starts only when that thread has no checkpoint.
+def invoke_review_graph(compiled_graph, state: dict, job: ReviewJob, runtime_context: ReviewRuntimeContext,
+                        checkpointer: BaseCheckpointSaver | None = None) -> dict:
+    if checkpointer is None:
+        return compiled_graph.invoke(state, context=runtime_context)
+
+    from review.pipeline.graph import ReviewAgentsUnavailable
+
+    thread_id = review_thread_id(job)
+    config = {"configurable": {"thread_id": thread_id}}
+    checkpoint = compiled_graph.get_state(config)
+    graph_input = None if checkpoint.values else state
+    try:
+        return compiled_graph.invoke(graph_input, config=config, context=runtime_context)
+    except ReviewAgentsUnavailable:
+        checkpointer.delete_thread(thread_id)
+        raise
+
+
 # Runs the full review for one job, records its status and posts the result, unless it went stale.
 def review_pull_request(compiled_graph, job: ReviewJob, status_store: ReviewStatusStore,
-                        checkouts: RepoCheckouts | None = None) -> None:
+                        checkouts: RepoCheckouts | None = None,
+                        checkpointer: BaseCheckpointSaver | None = None) -> None:
     # Every GitHub call of this job uses its App installation's token (or GITHUB_TOKEN without the App).
     with github_installation(job.installation_id):
-        _review_job(compiled_graph, job, status_store, checkouts)
+        _review_job(compiled_graph, job, status_store, checkouts, checkpointer)
 
 
-def _review_job(compiled_graph, job: ReviewJob, status_store: ReviewStatusStore, checkouts: RepoCheckouts | None) -> None:
+def _review_job(compiled_graph, job: ReviewJob, status_store: ReviewStatusStore, checkouts: RepoCheckouts | None,
+                checkpointer: BaseCheckpointSaver | None = None) -> None:
     key = job.dedupe_key
     status_store.mark_running(key)
     started = time.monotonic()
@@ -86,14 +113,17 @@ def _review_job(compiled_graph, job: ReviewJob, status_store: ReviewStatusStore,
         return
 
     review_state = initial_state(job.pr_number, job.repo_full_name, diff, changed_files_in_diff(diff), unreviewed)
-    review_state["review_deadline"] = started + review_deadline_s()
     # The repo comes from the job: its tools read that repo at the reviewed commit, not a checkout fixed at startup.
-    review_state["tool_context"] = checkouts.tool_context(job) if checkouts else None
+    tool_context = checkouts.tool_context(job) if checkouts else None
 
     # The trace spans the post too, so Langfuse shows whether the review was posted, skipped or failed to post.
     with review_trace(job.repo_full_name, job.pr_number, job.head_sha, job.job_id) as trace:
-        review_state["trace_context"] = trace.context if trace else None
-        final_state = compiled_graph.invoke(review_state)
+        runtime_context = ReviewRuntimeContext(
+            tool_context=tool_context,
+            trace_context=trace.context if trace else None,
+            review_deadline=started + review_deadline_s(),
+        )
+        final_state = invoke_review_graph(compiled_graph, review_state, job, runtime_context, checkpointer)
         cost = ReviewCost(final_state.get("llm_calls", 0), final_state.get("tokens_in", 0), final_state.get("tokens_out", 0))
         logger.info("Review cost job_id=%s: %d LLM calls, %d tokens in, %d tokens out",
                     job.job_id, cost.llm_calls, cost.tokens_in, cost.tokens_out)
@@ -127,6 +157,7 @@ def process_one(
     max_attempts: int = DEFAULT_MAX_ATTEMPTS,
     visibility_timeout_s: int = DEFAULT_VISIBILITY_TIMEOUT_S,
     status_store: ReviewStatusStore | None = None,
+    checkpoint_cleanup: Callable[[ReviewJob], None] | None = None,
 ) -> bool:
     messages = queue.receive(max_messages=1, visibility_timeout_s=visibility_timeout_s)
     if not messages:
@@ -140,6 +171,8 @@ def process_one(
         logger.error("Job dead-lettered job_id=%s: %s deliveries never finished", job.job_id, message.dequeue_count)
         if status_store is not None:
             _record_failure(status_store, job, RuntimeError(f"worker stopped {message.dequeue_count - 1} times mid-review"))
+        if checkpoint_cleanup is not None:
+            checkpoint_cleanup(job)
         return True
     try:
         review_fn(job)
@@ -154,9 +187,13 @@ def process_one(
             logger.error("Job dead-lettered job_id=%s after %s attempts", job.job_id, message.dequeue_count)
             if status_store is not None:
                 _record_failure(status_store, job, error)
+            if checkpoint_cleanup is not None:
+                checkpoint_cleanup(job)
         return True
 
     queue.delete(message)
+    if checkpoint_cleanup is not None:
+        checkpoint_cleanup(job)
     logger.info("Review done job_id=%s repo=%s pr=%s sha=%s", job.job_id, job.repo_full_name, job.pr_number, job.head_sha)
     return True
 
@@ -179,11 +216,14 @@ def run_forever(
     min_poll_s: float = MIN_POLL_S,
     max_poll_s: float = MAX_POLL_S,
     status_store: ReviewStatusStore | None = None,
+    checkpoint_cleanup: Callable[[ReviewJob], None] | None = None,
 ) -> None:
     delay = min_poll_s
     while not stop_event.is_set():
         try:
-            handled = process_one(queue, review_fn, max_attempts, visibility_timeout_s, status_store)
+            handled = process_one(
+                queue, review_fn, max_attempts, visibility_timeout_s, status_store, checkpoint_cleanup,
+            )
         except Exception:  # queue/storage outage: log and back off, the worker must stay alive
             logger.exception("Queue operation failed")
             handled = False
@@ -214,7 +254,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     logging.getLogger("azure").setLevel(logging.WARNING)  # the queue SDK logs every poll at INFO and buries the reviews
 
-    from app.bootstrap import build_review_graph  # heavy imports stay out of module import time
+    from app.bootstrap import build_review_graph, postgres_checkpointer  # heavy imports stay out of module import time
 
     max_attempts = _read_int_env("MAX_ATTEMPTS", DEFAULT_MAX_ATTEMPTS)
     visibility_timeout_s = _read_int_env("REVIEW_VISIBILITY_TIMEOUT_S", DEFAULT_VISIBILITY_TIMEOUT_S)
@@ -223,26 +263,30 @@ def main() -> None:
                        review_deadline_s(), visibility_timeout_s)
 
     queue = build_queue()
-    status_store = build_review_status()
     check_github_credentials()
-    compiled_graph = build_review_graph()
-    checkouts = RepoCheckouts(checkouts_root(), token_for=lambda job: git_token(job.installation_id))
+    with postgres_checkpointer() as checkpointer:
+        status_store = build_review_status()
+        try:
+            compiled_graph = build_review_graph(checkpointer)
+            checkouts = RepoCheckouts(checkouts_root(), token_for=lambda job: git_token(job.installation_id))
 
-    stop_event = threading.Event()
-    for signal_number in (signal.SIGTERM, signal.SIGINT):
-        signal.signal(signal_number, lambda _signum, _frame: stop_event.set())
+            stop_event = threading.Event()
+            for signal_number in (signal.SIGTERM, signal.SIGINT):
+                signal.signal(signal_number, lambda _signum, _frame: stop_event.set())
 
-    logger.info("Worker started max_attempts=%s visibility_timeout_s=%s", max_attempts, visibility_timeout_s)
-    run_forever(
-        queue,
-        lambda job: review_pull_request(compiled_graph, job, status_store, checkouts),
-        stop_event,
-        max_attempts,
-        visibility_timeout_s,
-        status_store=status_store,
-    )
-    status_store.close()
-    flush_tracing()
+            logger.info("Worker started max_attempts=%s visibility_timeout_s=%s", max_attempts, visibility_timeout_s)
+            run_forever(
+                queue,
+                lambda job: review_pull_request(compiled_graph, job, status_store, checkouts, checkpointer),
+                stop_event,
+                max_attempts,
+                visibility_timeout_s,
+                status_store=status_store,
+                checkpoint_cleanup=lambda job: checkpointer.delete_thread(review_thread_id(job)),
+            )
+        finally:
+            status_store.close()
+            flush_tracing()
     logger.info("Worker stopped")
 
 

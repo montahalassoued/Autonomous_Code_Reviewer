@@ -16,6 +16,7 @@ Older entries mention five domain agents, a retriever and Chroma: the reasoning 
 - Langfuse traces without local Prometheus/Grafana: simpler local setup; keep per-review diagnostics, give up aggregate time-series metrics
 - Azure Container Apps webhook server over a GitHub Action: warm worker, multi-repo later, deployment skills
 - Durable queue + separate worker over BackgroundTasks: no lost events, retries, poison queue
+- PostgreSQL LangGraph checkpointer over full-graph retries: resume incomplete work and reuse completed agent writes
 - Postgres code index over Chroma + NetworkX pickle: one store for symbols, edges, reviews and findings, incremental updates
 - Structural context over semantic retrieval: review relevance comes from calls, tests and module code, not similarity
 - PostgreSQL-backed context evaluations over an in-memory adapter: evaluate production SQL semantics; unit tests stub specific query results
@@ -690,7 +691,7 @@ When the injection detector lists added lines aimed at the AI reviewer, the verd
 
 ## Why tracing passes explicit parents and masks everything
 
-`review/observability/review_tracing.py` opens one Langfuse trace per review in the worker (session = the PR), an agent span per agent, a generation per Groq call and a span per tool call. Parents travel in `ReviewState.trace_context` rather than the OpenTelemetry "current span", because LangGraph runs the three agents in parallel threads where an implicit context can attach calls to the wrong agent. Langfuse's `mask` hook redacts every string with the full redactor and caps it at 60,000 characters (the security prompt alone is about 21,000). Tracing is on only when both keys are set, `tests/conftest.py` forces it off because the real `.env` holds keys, and every Langfuse call is wrapped so a tracing outage only logs a warning. The trace stays open through the stale check and the post, so it shows `posted`, `skipped: <reason>` or an error.
+`review/observability/review_tracing.py` opens one Langfuse trace per review in the worker (session = the PR), an agent span per agent, a generation per Groq call and a span per tool call. Parent IDs travel as LangGraph runtime context rather than through `ReviewState`, because agents run in parallel threads and checkpoints should not persist per-attempt trace handles. Langfuse's `mask` hook redacts every string with the full redactor and caps it at 60,000 characters (the security prompt alone is about 21,000). Tracing is on only when both keys are set, `tests/conftest.py` forces it off because the real `.env` holds keys, and every Langfuse call is wrapped so a tracing outage only logs a warning. The trace stays open through the stale check and the post, so it shows `posted`, `skipped: <reason>` or an error.
 
 ## Why a bad answer fails its agent, and reviews have a deadline
 
@@ -747,3 +748,9 @@ The worker synchronizes a repository's single default-branch index when its SHA 
 The current Compose stack does not run Prometheus or Grafana, and no active review workflow consumes their metrics. The integration added a Prometheus client, API and worker metrics endpoints, and local scrape/dashboard configuration alongside Langfuse traces. Those metrics endpoints, counters, dependency and dashboard files are removed; the masked, opt-in Langfuse traces remain, as do review status records, health checks and operational logs.
 
 The alternative was keeping the stack for aggregate throughput, latency, token and retry dashboards. Trade-off: those time-series views are no longer available locally; if the deployed service needs SLO monitoring or alerting, add metrics against concrete operational requirements rather than retaining unused local infrastructure.
+
+## Why a PostgreSQL checkpointer over restarting the full graph
+
+The Azure queue already retries failed jobs, but a worker restart previously reran completed review agents and their LLM calls. The worker now uses LangGraph's PostgreSQL saver with a stable thread ID derived from the review dedupe key; on redelivery it resumes the unfinished graph work, while the existing queue and `reviews` lifecycle remain authoritative for job delivery and status.
+
+`ReviewState` contains the review data needed to resume, while checkout/index handles, trace parents and the monotonic deadline travel as runtime context and are recreated per attempt. The saver owns its tables through `setup()`, and checkpoints are deleted after queue acknowledgement or dead-lettering; if all agents fail, the checkpoint is cleared so a retry actually reruns them. An in-memory saver would lose progress on worker restart, and a custom SQL schema would duplicate the checkpointer package's persistence logic. The trade-off is that checkpoint rows temporarily hold private diffs and findings, so they are cleared once the queue finishes the job.

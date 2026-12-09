@@ -17,7 +17,7 @@ The diff is the input under review. **Context** is what the agents need from the
 | Code index | Postgres: a derived, structural map of the default branch (symbols, edges, reviews, findings). Git stays the source of truth | `db/` (schema + migration runner; the worker synchronizes `repos`, `files`, `symbols`, `edges` and `unresolved_calls`) |
 | Indexer | tree-sitter parse, cached module metadata, symbol extraction, call resolution and test linking. No LLM | `code_index/` (`repository_sync`, `symbol_extractor`, `call_resolver`, `code_indexer`, `index_writer`) |
 | Analysis | Triage, symbol diff, context builder | `review/context/` and `review/diff/` |
-| Review graph | LangGraph: build_context → optional context subagent → 3 agents → synthesizer | `review/pipeline/` (`review/agents/` for the 3 agents) |
+| Review graph | LangGraph: build_context → 3 agents → synthesizer; PostgreSQL checkpoints resume unfinished review work | `review/pipeline/` (`review/agents/` for the 3 agents), `app/worker.py` |
 | GitHub client | Diffs, PR metadata, inline review, summary upsert, commit comments | `tools/github_tools.py` |
 
 ## Flow
@@ -136,11 +136,13 @@ Long symbols are truncated to signature + first lines + the call site. Each bloc
 
 | Failure | Result |
 | --- | --- |
-| Worker crash mid-review | Message reappears after the visibility timeout (900 s) |
+| Worker crash mid-review | Message reappears after 900 s; LangGraph resumes from the latest checkpoint and reuses completed node writes |
 | 3 failed attempts | Message moves to the poison queue, review row `failed` |
 | Context subagent fails | Continue with the structural context |
 | GitHub 422 on an inline comment | Post the summary only |
 | Index update fails | Transaction rolls back; the next push resyncs (step 1) |
+
+The worker's LangGraph checkpointer uses the same `DATABASE_URL` as the code index and review lifecycle. A stable thread ID is built from the review's repository, target and head SHA. Review data such as the diff and prepared context is checkpointed; the checkout/index handle, trace parent and monotonic deadline are passed as per-attempt runtime context instead. After queue acknowledgement or dead-lettering, the worker deletes that thread's checkpoints. If every agent fails, it clears the checkpoint before rethrowing so the next delivery retries the agents instead of repeating only the failing join node.
 
 ## Observability
 

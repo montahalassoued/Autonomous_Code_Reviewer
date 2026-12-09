@@ -39,7 +39,7 @@ from review.observability.review_tracing import (
     tracing_client,
 )
 from review.pipeline.graph import REVIEW_AGENTS, ReviewAgentsUnavailable, build_graph
-from review.pipeline.state import initial_state
+from review.pipeline.state import ReviewRuntimeContext, initial_state
 from tools.github_tools import changed_files_in_diff
 
 
@@ -83,10 +83,10 @@ def trace_scores(records: list[dict]) -> dict[str, float]:
 def run_case(compiled_graph, case: dict, run: int, label: str, trace: ReviewTrace | None = None) -> list[dict]:
     diff, over_budget = fit_diff(case["diff_text"], max_diff_chars())
     state = initial_state(0, FIXTURE_REPO_NAME, diff, changed_files_in_diff(diff), over_budget)
-    state["trace_context"] = trace.context if trace else None
+    runtime_context = ReviewRuntimeContext(trace_context=trace.context if trace else None)
     started = time.monotonic()
     try:
-        final_state = compiled_graph.invoke(state)
+        final_state = compiled_graph.invoke(state, context=runtime_context)
     except ReviewAgentsUnavailable as exc:
         records = failed_review(case, run, label, str(exc))
         if trace:

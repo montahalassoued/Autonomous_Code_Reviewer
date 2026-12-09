@@ -75,3 +75,13 @@ def test_the_worker_refuses_agent_models_whose_provider_is_not_configured(monkey
         print("OK - a model routed to Groq without a key stops the worker at startup")
     else:
         raise AssertionError("every review would fail on its first Groq call")
+
+
+def test_review_graph_is_compiled_with_the_worker_checkpointer(monkeypatch):
+    from app import bootstrap
+
+    checkpointer = object()
+    monkeypatch.setattr(bootstrap, "check_agent_model_providers", lambda: None)
+    monkeypatch.setattr("review.pipeline.graph.build_graph", lambda **kwargs: kwargs)
+
+    assert bootstrap.build_review_graph(checkpointer) == {"checkpointer": checkpointer}

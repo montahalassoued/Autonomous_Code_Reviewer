@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from typing import TypedDict, Annotated, Literal
 import operator
 
@@ -17,6 +18,13 @@ class Finding(TypedDict):
     description: str
     evidence: str
     suggestion: str
+
+
+@dataclass(frozen=True)
+class ReviewRuntimeContext:
+    tool_context: ToolContext | None = None
+    trace_context: dict[str, str] | None = None
+    review_deadline: float | None = None
 
 
 # The full state that flows through the graph during a review.
@@ -49,15 +57,6 @@ class ReviewState(TypedDict):
     posted_findings: list[Finding]
     final_review_markdown: str
 
-    # Where this review's Langfuse trace hangs (review/observability/review_tracing.py); None when tracing is off
-    trace_context: dict[str, str] | None
-    # The reviewed repo at the reviewed commit, for the agents' tools; set by the worker per job (None: the graph's own)
-    tool_context: ToolContext | None
-
-    # time.monotonic() after which no LLM call starts or waits (set by app/worker.py); None: no deadline
-    review_deadline: float | None
-
-
 # The state a review starts from; the worker and the review eval both build it here, so the eval runs what production runs.
 def initial_state(pr_number: int, repo_full_name: str, diff: str, changed_files: list[str],
                   unreviewed_files: list[str]) -> ReviewState:
@@ -65,6 +64,5 @@ def initial_state(pr_number: int, repo_full_name: str, diff: str, changed_files:
     return ReviewState(
         pr_number=pr_number, repo_full_name=repo_full_name, pr_diff=redact_for_llm(diff), changed_files=changed_files,
         unreviewed_files=unreviewed_files, review_context="", findings=[], failed_agents=[],
-        llm_calls=0, tokens_in=0, tokens_out=0, posted_findings=[], final_review_markdown="", trace_context=None, tool_context=None,
-        review_deadline=None,
+        llm_calls=0, tokens_in=0, tokens_out=0, posted_findings=[], final_review_markdown="",
     )

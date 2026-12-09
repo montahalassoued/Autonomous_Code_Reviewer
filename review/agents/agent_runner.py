@@ -297,12 +297,15 @@ class AgentFailed(Exception):
 
 
 # Run one agent: prompt -> Groq (with bounded tool calls) -> validated findings.
-def run_agent(spec: AgentSpec, state: ReviewState, client: ReviewLlmClient, tool_context: ToolContext | None = None) -> dict:
+def run_agent(spec: AgentSpec, state: ReviewState, client: ReviewLlmClient, tool_context: ToolContext | None = None,
+              *, trace_context: TraceContext | None = None, review_deadline: float | None = None) -> dict:
     usage = LlmUsage()
-    with traced_step(state.get("trace_context"), spec.name, "agent") as agent_step:
+    with traced_step(trace_context, spec.name, "agent") as agent_step:
         try:
-            with llm_deadline(state.get("review_deadline")):
-                raw_output = _converse(spec, build_prompt(spec, state), client, tool_context, usage, agent_step.context)
+            with llm_deadline(review_deadline):
+                raw_output = _converse(
+                    spec, build_prompt(spec, state), client, tool_context, usage, agent_step.context,
+                )
             if parse_findings_array(raw_output) is None:
                 raise UnusableAgentAnswer(f"answer is not a JSON array: {redact_secrets(raw_output[:120])!r}")
         except Exception as exc:
