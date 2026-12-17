@@ -9,7 +9,7 @@ from review.agents.security.agent import SECURITY_AGENT
 PINNED_PROMPT_HASHES = {
     "security": "6ebdb6c043ebbe6c",
     "logic": "c8d2908cd6bff128",
-    "quality": "86660253028aab3b",
+    "quality": "13c93d062c537f83",
 }
 
 

@@ -21,7 +21,14 @@ def category_case(case: dict, agent: str) -> dict:
 # Records for one review: one per category (comparable with the benchmark) and one for the review as posted
 # (after the synthesizer's cross-agent merge).
 # A failed agent's category is an error, not "no findings": a spent quota must not look like a clean pass.
-def score_review(case: dict, final_state: dict, run: int, label: str, latency_s: float) -> list[dict]:
+def score_review(
+    case: dict,
+    final_state: dict,
+    run: int,
+    label: str,
+    latency_s: float,
+    context_metrics: dict | None = None,
+) -> list[dict]:
     findings = final_state.get("findings") or []
     failed = set(final_state.get("failed_agents") or [])
     base = {"model": label, "case_id": case["id"], "run": run, "valid": True, "latency_s": latency_s,
@@ -37,6 +44,8 @@ def score_review(case: dict, final_state: dict, run: int, label: str, latency_s:
     review = {**base, "agent": REVIEW_ROW, "input_tokens": final_state.get("tokens_in", 0),
               "output_tokens": final_state.get("tokens_out", 0), "llm_calls": final_state.get("llm_calls", 0),
               "failed_agents": sorted(failed), "markdown": final_state.get("final_review_markdown", "")}
+    if context_metrics is not None:
+        review["context_metrics"] = context_metrics
     if failed:
         records.append({**review, "error": "partial review", "clean": False, "score": 0.0})
     else:

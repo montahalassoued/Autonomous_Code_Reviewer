@@ -41,6 +41,21 @@ Runs next to the offline tests, against a throwaway `pgvector/pgvector:pg16` ser
 
 The context-quality evaluator is a separate manual command, `python -m eval.context_quality`. It uses the same temporary-index lifecycle and measures context precision/recall against Postgres without calling an LLM.
 
+The whole-review harness also reports context precision and recall for golden PRs that have `context_expected_symbols` labels. The current review dataset has four such labelled cases; unlabeled cases do not contribute to these metrics. Each review's tools read the edited PR checkout while structural selection uses the indexed fixture, matching the worker's PR checkout plus default-branch index. Run the harness in `structural` mode (the default) to evaluate the production context path, or in `tools` mode to omit prepared context while retaining agent tools:
+
+```bash
+venv/Scripts/python.exe -m eval.review_eval --mode structural --runs 1
+venv/Scripts/python.exe -m eval.review_eval --mode tools --runs 1
+```
+
+For Langfuse experiments, use `--langfuse`; the evaluator creates `review-eval-golden-prs` in the configured project when it does not exist, then adds missing golden cases. Each review runs as a dataset-linked experiment item and receives deterministic review and context scores. Tasks are sequential to respect configured Groq request pacing. Local JSON/Markdown results remain authoritative.
+
+```bash
+venv/Scripts/python.exe -m eval.review_eval --mode structural --runs 1 --langfuse
+```
+
+Live runs call Groq. The 20-case dataset may exceed the shared model's daily token quota; recorded calls let a rerun resume without paying again for completed answers. Use `--offline` after calls are recorded to replay and compare without API usage.
+
 ## Job 2: Docker build
 
 This job builds the production image from the [`Dockerfile`](../Dockerfile) to prove it still builds. On PRs it **doesn't push** the image anywhere. Docker layers are cached between runs, which keeps later builds fast.

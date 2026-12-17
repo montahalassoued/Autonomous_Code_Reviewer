@@ -177,10 +177,76 @@ def test_a_whole_review_is_scored_per_category_and_as_posted(tmp_path, monkeypat
     print("OK - the production graph runs on the fixture and is scored per category and per review")
 
 
+def test_context_metrics_are_computed_from_hand_labelled_symbols(monkeypatch):
+    from review.context.context_builder import ContextBlock, ContextBuildResult
+
+    block = ContextBlock("shop/users.py::search_users", "shop/users.py", "search_users", 1, 2,
+                         "Changed symbol", "def search_users(term):\n    return term")
+    result = ContextBuildResult((block,), (block,), 0, block.rendered)
+    monkeypatch.setattr(review_eval, "build_context", lambda _index, _diff: result)
+
+    metrics = review_eval.context_metrics_for_case(
+        {"context_expected_symbols": ["shop/users.py::search_users"]},
+        object(),
+        "diff",
+    )
+
+    assert metrics["precision"] == metrics["recall"] == 1.0
+    assert metrics["selected_count"] == 1
+    print("OK - the whole-review harness scores context against labelled symbols")
+
+
+def test_review_graph_uses_the_edited_pull_request_checkout(tmp_path):
+    [case] = [case for case in load_review_cases() if case["id"] == "sec_sql_injection_search"]
+
+    repo_path = review_eval.prepare_case_repo(case, tmp_path)
+    changed_source = (repo_path / "shop" / "users.py").read_text(encoding="utf-8")
+    base_source = (FIXTURE_REPO / "shop" / "users.py").read_text(encoding="utf-8")
+
+    assert "def search_users(term):" in changed_source
+    assert "def search_users(term):" not in base_source
+    print("OK - tools inspect the PR checkout while the committed fixture remains unchanged")
+
+
+def test_review_report_shows_context_quality_only_for_labelled_cases():
+    from eval.review_harness.review_scoring import score_review
+
+    [case] = [case for case in load_review_cases() if case["id"] == "sec_sql_injection_search"]
+    records = score_review(
+        case,
+        {"findings": [], "failed_agents": [], "posted_findings": [], "final_review_markdown": ""},
+        1,
+        "structural",
+        0.0,
+        {"precision": 0.5, "recall": 1.0},
+    )
+    settings = {
+        "label": "structural", "cases": 1, "runs": 1, "mode": "structural", "models": {},
+        "recorded_calls": 0, "live_calls": 0,
+    }
+
+    report = format_review_markdown(records, settings)
+
+    assert "| sec_sql_injection_search | 0.50 | 1.00 |" in report
+    assert "| **mean (1 cases)** | **0.50** | **1.00** |" in report
+    assert "hand-labelled `context_expected_symbols`" in report
+    print("OK - the report exposes precision and recall with the labelled-case count")
+
+
+def test_eval_mode_selects_structural_context_or_tools_only():
+    assert review_eval.resolve_mode(None, False) == "structural"
+    assert review_eval.resolve_mode("tools", False) == "tools"
+    assert review_eval.resolve_mode(None, True) == "tools"
+    with pytest.raises(SystemExit, match="cannot be combined"):
+        review_eval.resolve_mode("structural", True)
+    print("OK - the default is structural context and tools mode disables prepared context")
+
+
 def test_langfuse_eval_records_one_trace_and_scores_per_case(tmp_path, monkeypatch):
     cases = [case for case in load_review_cases() if case["id"] in ("sec_sql_injection_search", "clean_docs_only")]
     live = FakeLiveGroq([SQL_FINDING])
     traces, score_batches = [], []
+    dataset_experiments = []
 
     @contextmanager
     def fake_review_trace(*args, **kwargs):
@@ -188,21 +254,39 @@ def test_langfuse_eval_records_one_trace_and_scores_per_case(tmp_path, monkeypat
         traces.append({"args": args, "kwargs": kwargs, "trace": trace})
         yield trace
 
+    class FakeLangfuseClient:
+        def run_experiment(self, **fields):
+            dataset_experiments.append(fields)
+            for item in fields["data"]:
+                output = fields["task"](item=item)
+                for evaluator in fields["evaluators"]:
+                    evaluator(output=output)
+            return SimpleNamespace(experiment_url="https://langfuse.example/experiment")
+
     monkeypatch.setattr("eval.review_eval.PostgresIndexFixture", FakePostgresIndexFixture)
     monkeypatch.setattr(review_eval, "review_trace", fake_review_trace)
     monkeypatch.setattr(review_eval, "record_trace_scores",
                         lambda trace_id, scores: score_batches.append((trace_id, scores)))
 
     records, _totals = run_eval(cases, runs=1, label="selfhosted", cache=CallCache(tmp_path / "calls.jsonl"),
-                                live_client=lambda: live, langfuse_enabled=True)
+                                live_client=lambda: live, langfuse_enabled=True,
+                                dataset_items={
+                                    case["id"]: SimpleNamespace(metadata={"case_id": case["id"]})
+                                    for case in cases
+                                },
+                                langfuse_client=FakeLangfuseClient())
 
     assert len(traces) == len(cases) == len(score_batches), "each evaluated case should have its own trace and scores"
+    assert len(dataset_experiments) == 1, "the evaluator should publish a native Langfuse experiment"
     assert traces[0]["kwargs"]["trace_name"] == "review eval sec_sql_injection_search"
     assert traces[0]["kwargs"]["metadata"]["evaluation"] == "review_eval"
     assert traces[0]["trace"].outcomes[0][1] == "evaluated"
     assert score_batches[0][0] == "trace-1"
     assert score_batches[0][1]["review_eval_security_quality"] == 1.0
     assert score_batches[0][1]["review_eval_review_case_recall"] == 1.0
+    assert dataset_experiments[0]["run_name"].startswith("selfhosted-structural-")
+    assert dataset_experiments[0]["run_name"].endswith("-run-1")
+    assert dataset_experiments[0]["max_concurrency"] == 1
     assert len(records) == 8, "each case should still be scored for all three agents and the posted review"
     print("OK - Langfuse receives a trace and per-case scores without changing local eval results")
 
