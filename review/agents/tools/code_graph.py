@@ -14,7 +14,7 @@ def require_index(context: ToolContext):
 
 def _neighbours(context: ToolContext, arguments: dict, direction: str) -> str:
     name = str(arguments["name"])
-    file_path = str(arguments.get("file_path", "")).strip()
+    file_path = str(arguments.get("file_path") or "").strip()
     index = require_index(context)
     if not index.find_symbols(name, file_path):
         return f"No function named '{name}' in the PostgreSQL code index."
@@ -41,7 +41,10 @@ FUNCTION_NAME_PARAMETERS = {
     "type": "object",
     "properties": {
         "name": {"type": "string", "description": "function or Class.method name, e.g. login or AuthService.login"},
-        "file_path": {"type": "string", "description": "optional file of that function, when the name is ambiguous"},
+        "file_path": {
+            "type": ["string", "null"],
+            "description": "optional file of that function, when the name is ambiguous; omit or use null when unknown",
+        },
     },
     "required": ["name"],
 }
