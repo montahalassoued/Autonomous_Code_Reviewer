@@ -91,5 +91,47 @@
       "+    session.commit()"
     ],
     "answer": []
+  },
+  {
+    "about": "an unbounded ORM query in a helper with no caller or data scale shown",
+    "diff": [
+      "diff --git a/app/reports.py b/app/reports.py",
+      "--- a/app/reports.py",
+      "+++ b/app/reports.py",
+      "@@ -1,1 +1,5 @@",
+      " from app.db import session, Order",
+      "+",
+      "+def all_orders_for_export():",
+      "+    return session.query(Order).all()"
+    ],
+    "answer": [
+      {
+        "severity": "MEDIUM",
+        "rule_id": "unbounded_query",
+        "confidence": "medium",
+        "file_path": "app/reports.py",
+        "line_number": 4,
+        "title": "Order query has no limit",
+        "description": "This helper loads every order, but the caller and dataset size are not shown, so the production impact is not established.",
+        "evidence": "return session.query(Order).all()",
+        "suggestion": "Add pagination or chunking if the export can contain many orders, and verify its caller and expected data size before rating the impact higher."
+      }
+    ]
+  },
+  {
+    "about": "materializing input rows for one executemany batch, with no evidence of unusually large input: nothing to report",
+    "diff": [
+      "diff --git a/app/audit.py b/app/audit.py",
+      "--- a/app/audit.py",
+      "+++ b/app/audit.py",
+      "@@ -1,1 +1,6 @@",
+      " from app.db import connection",
+      "+",
+      "+def persist_audit_events(events: list[dict[str, str]]) -> None:",
+      "+    rows = [(event[\"kind\"], event[\"created_at\"]) for event in events]",
+      "+    with connection:",
+      "+        connection.executemany(\"INSERT INTO audit_events (kind, created_at) VALUES (?, ?)\", rows)"
+    ],
+    "answer": []
   }
 ]

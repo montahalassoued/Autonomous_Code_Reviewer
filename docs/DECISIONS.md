@@ -42,6 +42,7 @@ Older entries mention five domain agents, a retriever and Chroma: the reasoning 
 - One model per review agent, picked per agent by the benchmark and spread over the agents when tied, plus a fallback model on a 429, over one model for all three: Groq limits each model separately, so three models give ~3x the daily reviews, and each agent gets the model best at its category
 - Benchmark prompt says "no tools in this run" and every agent call has an explicit 4096-token output cap, over the production "use your tools" line with no tools and Groq's 2048 default: models are compared on the same task, reasoning models are not cut off
 - Review eval on golden PRs written as edits to a fixture repo, run through the production graph with every model call recorded, over hand-written diffs or the tool-free benchmark alone: measures what a review posts, line labels follow the code, reruns are free and resume after a spent quota
+- Explicit `tools` versus `structural` review-eval modes, labelled context metrics and auto-created Langfuse experiments: compare context paths without an LLM grader or manual dataset setup
 - An Nginx gateway in front of the API in compose plus a body cap and no docs in the app, over API Management or app-only checks: refuses floods, big bodies, slow clients and unknown routes before Python, costs nothing, and the app still protects itself if the gateway is bypassed
 - One review LLM client with its own logged, quota-aware retries, a timeout and a call-slot limit, over the Groq SDK's silent default retries: a spent daily quota goes straight to the fallback model instead of burning retries, and every retry shows in the logs
 - PostgreSQL as the sole structural repository authority over a permanent NetworkX or Chroma graph: SQL joins provide stable, shared, incremental symbols and edges, while exact PR code stays in a throwaway Git overlay
@@ -747,3 +748,15 @@ The worker synchronizes a repository's single default-branch index when its SHA 
 The current Compose stack does not run Prometheus or Grafana, and no active review workflow consumes their metrics. The integration added a Prometheus client, API and worker metrics endpoints, and local scrape/dashboard configuration alongside Langfuse traces. Those metrics endpoints, counters, dependency and dashboard files are removed; the masked, opt-in Langfuse traces remain, as do review status records, health checks and operational logs.
 
 The alternative was keeping the stack for aggregate throughput, latency, token and retry dashboards. Trade-off: those time-series views are no longer available locally; if the deployed service needs SLO monitoring or alerting, add metrics against concrete operational requirements rather than retaining unused local infrastructure.
+
+## Why whole-review evaluation separates tools-only and structural-context modes
+
+The production graph already prepares structural context, but the review evaluator exposed only a `tools` mode name while enabling context by default and its tools read the unedited fixture. The harness now makes `structural` the explicit default and `tools` disables only prepared context; each case's tools read its edited checkout while the context selector reads the indexed base fixture, matching the worker's PR checkout plus default-branch index.
+
+The same context selector is scored against the golden cases' hand-labelled symbols, and Langfuse dataset runs link each golden case to its trace and scores. The separate `eval.context_quality` command remains for context-only tests. The trade-off is that context precision/recall currently cover only four labelled review cases, so those metrics are a focused signal rather than a full-dataset claim.
+
+## Langfuse API constraint: run reviews as dataset experiments
+
+The installed Langfuse SDK's dataset items do not expose the older per-item `.run()` interface. The harness therefore uses `Langfuse.run_experiment()` with synchronized dataset items, a deterministic evaluator for review and context metrics, and `max_concurrency=1` to preserve configured Groq request pacing. If the named dataset returns 404, the harness creates it before syncing cases; other API errors still fail explicitly. Each invocation gets a unique run name so later evaluations do not merge into an earlier experiment.
+
+The alternative was keeping the unsupported item-run interface or recording results without dataset linkage. Native experiments provide the dataset association, trace linkage and comparison UI; automatic creation avoids a manual setup step while preserving errors for authentication or service failures. Local JSON and Markdown remain the authoritative evaluation results.

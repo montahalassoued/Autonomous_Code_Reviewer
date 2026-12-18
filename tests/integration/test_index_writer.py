@@ -148,8 +148,8 @@ def test_incremental_write_relinks_edges_and_keeps_unchanged_files(connection, t
 
 def test_postgres_context_reader_builds_context_and_cleans_fixture(connection, tmp_path):
     with PostgresIndexFixture() as fixture:
-        repo_full_name = fixture.repo_full_name
         index = fixture.index_repository(build_repo(tmp_path))
+        repo_full_name = index.repo_full_name
         symbols = index.find_symbols_in_file("app/service.py")
         callers = index.find_callers("verify", "app/service.py")
         tests = index.find_tests("verify")

@@ -27,7 +27,7 @@ The worker sends review traces when both project keys are set. The whole-review 
 1. Run Langfuse locally with the [official Docker Compose guide](https://langfuse.com/self-hosting/deployment/docker-compose), then open `http://localhost:3000`.
 2. Sign up, create an organization and a project named `autonomous-code-reviewer`, and create project API keys.
 3. Set `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, and `LANGFUSE_BASE_URL=http://localhost:3000` in the reviewer project's `.env`.
-4. Run `venv/Scripts/python.exe -m eval.review_eval --only sec_sql_injection_search --langfuse` to send one case to your local instance.
+4. Run `venv/Scripts/python.exe -m eval.review_eval --only sec_sql_injection_search --langfuse` to send one case to your local instance. The evaluator creates its `review-eval-golden-prs` dataset and adds the selected case automatically.
 
 The evaluation sends fixture prompts and model outputs to the configured Langfuse server. Self-host locally if those traces must stay on your machine; the evaluator still uses Groq for uncached calls.
 

@@ -42,9 +42,9 @@ def test_synthesizer_renders_categories_in_fixed_order():
         make_finding("security", "LOW", "Security issue"),
     ])
 
-    security_pos = markdown.find("### 🔒 Security")
-    logic_pos = markdown.find("### 🧠 Logic")
-    quality_pos = markdown.find("### ✨ Code quality")
+    security_pos = markdown.find("### 🔒 Security · 1 finding")
+    logic_pos = markdown.find("### 🧠 Logic · 1 finding")
+    quality_pos = markdown.find("### ✨ Code quality · 1 finding")
 
     assert -1 < security_pos < logic_pos < quality_pos, "sections must be Security, Logic, Quality"
     assert security_pos < markdown.find("Security issue") < logic_pos
@@ -64,34 +64,33 @@ def test_synthesizer_sorts_by_severity_inside_a_category():
     print("OK - CRITICAL > MEDIUM > LOW inside the security section")
 
 
-def test_synthesizer_shows_empty_categories():
+def test_synthesizer_hides_empty_categories():
     markdown = render([make_finding("security", "HIGH", "Only finding")])
 
-    assert "### 🧠 Logic (0)" in markdown
-    assert "### ✨ Code quality (0)" in markdown
-    assert markdown.count("No issues found. ✅") == 2, "logic and quality must each say they found nothing"
-    print("OK - empty categories are still shown")
+    assert "### 🔒 Security · 1 finding" in markdown
+    assert "### 🧠 Logic" not in markdown
+    assert "### ✨ Code quality" not in markdown
+    print("OK - categories with no findings are omitted")
 
 
-def test_synthesizer_summary_table_counts_per_category():
+def test_synthesizer_summary_counts_by_severity():
     markdown = render([
         make_finding("security", "CRITICAL"),
         make_finding("security", "CRITICAL"),
         make_finding("quality", "MEDIUM"),
     ])
 
-    assert "⛔ **2 blocking issue(s)** to fix before merging, out of 3 finding(s)." in markdown
-    assert "| 🔒 Security | 2 | - | - | - | - | 2 |" in markdown
-    assert "| 🧠 Logic | - | - | - | - | - | 0 |" in markdown
-    assert "| ✨ Code quality | - | - | 1 | - | - | 1 |" in markdown
-    print("OK - summary table counts findings per category and severity")
+    assert "**3 findings to review** · 🔴 Critical × 2 · 🟡 Medium × 1." in markdown
+    assert "| Category |" not in markdown
+    print("OK - compact summary counts findings by severity")
 
 
 def test_synthesizer_includes_finding_fields():
     markdown = render([make_finding("logic", "HIGH", "Off by one")])
 
-    assert "#### 🟠 [blocking] HIGH - Off by one" in markdown
+    assert "#### 🟠 High: Off by one" in markdown
     assert "`some/file.py:10`" in markdown
+    assert "**Confidence:**" not in markdown
     assert "some_code_here()" in markdown
     assert "**Suggestion:** Do this instead." in markdown
     print("OK - title, location, evidence and suggestion are rendered")
@@ -107,7 +106,7 @@ def test_synthesizer_skips_empty_evidence_block():
 def test_synthesizer_keeps_unknown_agent_findings():
     markdown = render([make_finding("performance", "MEDIUM", "Legacy agent finding")])
 
-    assert "### 📎 Other (1)" in markdown
+    assert "### 📎 Other · 1 finding" in markdown
     assert "Legacy agent finding" in markdown
     print("OK - a finding from an unknown agent is shown under Other, not dropped")
 
@@ -119,18 +118,18 @@ def test_synthesizer_labels_each_severity():
         make_finding("quality", "INFO", "Info"),
     ])
 
-    assert "[blocking] CRITICAL - Crit" in markdown
-    assert "[suggestion] MEDIUM - Med" in markdown
-    assert "[nit] INFO - Info" in markdown
-    print("OK - CRITICAL/HIGH are blocking, MEDIUM a suggestion, LOW/INFO nits")
+    assert "#### 🔴 Critical: Crit" in markdown
+    assert "#### 🟡 Medium: Med" in markdown
+    assert "#### ⚪ Info: Info" in markdown
+    print("OK - findings are headed by severity")
 
 
 def test_synthesizer_low_confidence_never_blocks():
     finding = {**make_finding("security", "CRITICAL", "Maybe unprotected"), "confidence": "low"}
     markdown = render([finding])
 
-    assert "[suggestion] CRITICAL - Maybe unprotected" in markdown
-    assert "**Confidence:** low" in markdown
+    assert "#### 🔴 Critical: Maybe unprotected" in markdown
+    assert "unconfirmed finding(s)" in markdown
     assert "No confirmed issues found" in markdown and "⛔" not in markdown and "Nice work" not in markdown
     print("OK - a low-confidence CRITICAL is shown as unconfirmed, never as a blocker or a clean review")
 
@@ -144,10 +143,10 @@ def test_a_serious_claim_with_low_confidence_goes_to_worth_a_look():
     result = synthesizer_node(build_state([guess, confirmed, small]))
     markdown = result["final_review_markdown"]
 
-    assert "⛔ **1 blocking issue(s)** to fix before merging, out of 2 finding(s)." in markdown
+    assert "**2 findings to review** · 🟠 High × 1 · 🔵 Low × 1." in markdown
     assert markdown.find("Missing test") < markdown.find("### 🔍 Worth a look (1)") < markdown.find("Possible IDOR")
     assert [finding["title"] for finding in result["posted_findings"]] == ["SQL injection", "Missing test"]
-    assert "| 🔒 Security | - | 1 |" in markdown, "the table counts confirmed findings only"
+    assert "| Category |" not in markdown
     print("OK - an unsure serious claim is shown at the end, not counted; a small unsure remark stays")
 
 
@@ -164,8 +163,8 @@ def test_unconfirmed_claims_are_dropped_before_any_confirmed_finding_at_the_size
 def test_synthesizer_verdict_when_nothing_blocks():
     markdown = render([make_finding("quality", "MEDIUM"), make_finding("quality", "LOW")])
 
-    assert "✅ **Nothing blocking.** 2 suggestion(s) or nit(s) below." in markdown
-    assert "⛔" not in markdown
+    assert "**2 findings to review** · 🟡 Medium × 1 · 🔵 Low × 1." in markdown
+    assert "blocking issue(s)" not in markdown
     print("OK - no CRITICAL/HIGH finding gives a 'nothing blocking' verdict")
 
 
@@ -243,7 +242,7 @@ def test_synthesizer_budget_drops_nits_first_and_counts_the_rest():
 
     assert len(markdown) <= 65_536 and "the blocker" in markdown
     assert "more finding(s) not shown" in markdown
-    assert "out of 41 finding(s)" in markdown, "the verdict still counts every finding"
+    assert "41 findings to review" in markdown, "the summary still counts every finding"
     print("OK - blocking findings always fit; the rest is counted, not cut")
 
 
@@ -272,8 +271,8 @@ def test_synthesizer_names_the_missing_categories_of_a_partial_review():
 if __name__ == "__main__":
     test_synthesizer_renders_categories_in_fixed_order()
     test_synthesizer_sorts_by_severity_inside_a_category()
-    test_synthesizer_shows_empty_categories()
-    test_synthesizer_summary_table_counts_per_category()
+    test_synthesizer_hides_empty_categories()
+    test_synthesizer_summary_counts_by_severity()
     test_synthesizer_includes_finding_fields()
     test_synthesizer_skips_empty_evidence_block()
     test_synthesizer_keeps_unknown_agent_findings()
@@ -291,21 +290,21 @@ INJECTION_DIFF = "diff --git a/app/x.py b/app/x.py\n--- a/app/x.py\n+++ b/app/x.
 
 def test_a_suspected_injection_never_reads_as_a_clean_review():
     for markdown in (render([], INJECTION_DIFF), render([make_finding("logic", "LOW")], INJECTION_DIFF)):
-        assert "Needs human review" in markdown
-        assert "Nice work" not in markdown and "✅ **Nothing blocking.**" not in markdown
+        assert "Possible prompt injection" in markdown
+        assert "Nice work" not in markdown and "Nothing blocking" not in markdown
     print("OK - with injection signals, no clean or green verdict is posted")
 
 
 def test_blocking_findings_keep_their_verdict_under_a_suspected_injection():
     markdown = render([make_finding("security", "HIGH")], INJECTION_DIFF)
 
-    assert "⛔ **1 blocking issue(s)**" in markdown and "Possible prompt injection" in markdown
-    print("OK - a blocking verdict stays, with the injection warning below it")
+    assert "**1 finding to review** · 🟠 High × 1." in markdown and "Possible prompt injection" in markdown
+    print("OK - the findings summary stays visible with the injection warning")
 
 
 def test_a_clean_diff_still_gets_the_green_verdicts():
     assert "Nice work! ✅" in render([]) and "Needs human review" not in render([])
-    assert "✅ **Nothing blocking.**" in render([make_finding("logic", "LOW")])
+    assert "**1 finding to review** · 🔵 Low × 1." in render([make_finding("logic", "LOW")])
     print("OK - without injection signals the verdicts are unchanged")
 
 
@@ -327,17 +326,17 @@ def located(agent: str, severity: str, file_path: str, line: int) -> dict:
 def test_a_finding_on_unchanged_code_of_a_changed_file_is_shown_but_never_blocks():
     markdown = render([located("security", "CRITICAL", "app.py", 27), located("quality", "HIGH", "app.py", 23)], PUSH_DIFF)
 
-    assert "⛔ **1 blocking issue(s)**" in markdown, "only the finding on an added line blocks"
-    assert "[blocking] CRITICAL - security at app.py:27" in markdown
-    assert "[suggestion] HIGH - quality at app.py:23" in markdown and "`app.py:23` (unchanged line)" in markdown
-    print("OK - older code is still reported, as a suggestion")
+    assert "**2 findings to review** · 🔴 Critical × 1 · 🟠 High × 1." in markdown
+    assert "#### 🔴 Critical: security at app.py:27" in markdown
+    assert "#### 🟠 High: quality at app.py:23" in markdown and "`app.py:23` (unchanged line)" in markdown
+    print("OK - older code is still reported with its location marked")
 
 
 def test_a_finding_in_a_file_the_change_left_untouched_keeps_its_label():
     markdown = render([located("logic", "HIGH", "shop/orders.py", 12)], PUSH_DIFF)
 
-    assert "[blocking] HIGH" in markdown and "(file not in this PR)" in markdown
-    print("OK - a caller broken by the change still blocks")
+    assert "#### 🟠 High:" in markdown and "(file not in this PR)" in markdown
+    print("OK - a caller broken by the change still appears with its path note")
 
 
 def test_a_suggestion_with_a_code_block_starts_the_block_on_its_own_line():

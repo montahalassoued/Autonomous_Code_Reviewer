@@ -23,6 +23,7 @@ Each agent is one category of the review. Its name is its LangGraph node, the `a
 | **Quality** | Performance (N+1, quadratic loops, blocking I/O in async, unbounded queries and caches, work repeated in loops), maintainability (duplication, functions doing too much, dead code), missing, weak or flaky tests, missing docs on public interfaces. Never what a linter catches | security, logic bugs | `review/agents/quality/` |
 
 Each prompt says what the other agents cover, so the same issue isn't reported twice under two categories.
+For Quality, HIGH severity requires evidence of likely production impact; an unbounded query without visible caller, data scale or user-controlled result size is at most MEDIUM.
 
 ## Shared runner (`review/agents/agent_runner.py`)
 

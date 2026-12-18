@@ -35,8 +35,33 @@ def review_costs(records: list[dict]) -> dict:
     }
 
 
+def summarize_context_records(records: list[dict]) -> dict:
+    context_records = [
+        record["context_metrics"]
+        for record in records
+        if record["agent"] == REVIEW_ROW and record.get("context_metrics") is not None
+    ]
+    if not context_records:
+        return {"cases": 0, "precision": None, "recall": None}
+    return {
+        "cases": len(context_records),
+        "precision": statistics.mean(record["precision"] for record in context_records),
+        "recall": statistics.mean(record["recall"] for record in context_records),
+    }
+
+
 def format_review_markdown(records: list[dict], settings: dict) -> str:
     costs = review_costs(records)
+    context = summarize_context_records(records)
+    context_cases = sorted(
+        (
+            record["case_id"],
+            record["context_metrics"]["precision"],
+            record["context_metrics"]["recall"],
+        )
+        for record in records
+        if record["agent"] == REVIEW_ROW and record.get("context_metrics") is not None
+    )
     lines = [
         f"# Review eval: {settings['label']}", "",
         f"{settings['cases']} case(s) x {settings['runs']} run(s), mode `{settings['mode']}`, models {settings['models']}. "
@@ -49,6 +74,22 @@ def format_review_markdown(records: list[dict], settings: dict) -> str:
         "The `review` row scores the posted review as a whole (cross-agent duplicates count as noise); "
         "the category rows score each agent on its own planted issues, like `eval/llm_benchmark.py`.", "",
         *_table(summarize_review_records(records), QUALITY_COLUMNS, ("row", "row")), "",
+        "## Structural context quality", "",
+        "Measured against the cases with hand-labelled `context_expected_symbols`; these labels currently cover "
+        f"{context['cases']} case(s). The selector is measured in either review mode.",
+        "",
+    ]
+    if context["cases"]:
+        lines += [
+            "| case | precision | recall |",
+            "|---|---:|---:|",
+            *[f"| {case_id} | {precision:.2f} | {recall:.2f} |" for case_id, precision, recall in context_cases],
+            f"| **mean ({context['cases']} cases)** | **{context['precision']:.2f}** | **{context['recall']:.2f}** |",
+            "",
+        ]
+    else:
+        lines += ["No cases in this run have hand-labelled structural context.", ""]
+    lines += [
         "## Cost per review", "",
         "| reviews | partial | calls / review | tokens / review | latency avg (s) | latency p95 (s) |",
         "|---|---|---|---|---|---|",
@@ -60,4 +101,7 @@ def format_review_markdown(records: list[dict], settings: dict) -> str:
     ]
     if settings.get("stopped"):
         lines += [f"**Incomplete:** {settings['stopped']}", ""]
+    experiment_urls = settings.get("langfuse_experiment_urls", [])
+    if experiment_urls:
+        lines += ["## Langfuse experiments", *[f"- {url}" for url in experiment_urls], ""]
     return "\n".join(lines)

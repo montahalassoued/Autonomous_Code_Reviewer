@@ -50,7 +50,7 @@ CATEGORY_TITLES = {
 }
 OTHER_CATEGORY_TITLE = "📎 Other"
 
-REVIEW_HEADING = "## 🤖 Autonomous Code Review"
+REVIEW_HEADING = "## 🤖 Code review"
 MAX_UNREVIEWED_LISTED = 10
 
 # Must the author act before merging? Derived from severity, so it is deterministic.
@@ -86,18 +86,6 @@ def _group_by_category(findings: list[Finding]) -> dict[str, list[Finding]]:
 # Returns the section heading text for a category.
 def _category_title(category: str) -> str:
     return CATEGORY_TITLES.get(category, OTHER_CATEGORY_TITLE)
-
-
-# Summary table: one row per category, one column per severity.
-def _format_summary_table(groups: dict[str, list[Finding]]) -> str:
-    header = "| Category | " + " | ".join(f"{SEVERITY_EMOJI[s]} {s.title()}" for s in SEVERITY_ORDER) + " | Total |"
-    separator = "| --- |" + " --- |" * (len(SEVERITY_ORDER) + 1)
-    rows = [header, separator]
-    for category, group in groups.items():
-        counts = [sum(1 for f in group if f["severity"] == severity) for severity in SEVERITY_ORDER]
-        cells = [str(count) if count else "-" for count in counts]
-        rows.append(f"| {_category_title(category)} | " + " | ".join(cells) + f" | {len(group)} |")
-    return "\n".join(rows)
 
 
 # A low-confidence finding depends on code the agent could not see, and one on unchanged code predates the change,
@@ -140,9 +128,15 @@ NEEDS_HUMAN_REVIEW = ("⚠️ **Needs human review.** This pull request contains
 
 # One line telling the author whether anything must be fixed before merging.
 def _format_verdict(findings: list[Finding], injection_suspected: bool) -> str:
-    blocking = sum(1 for finding in findings if review_label(finding) == "blocking")
-    if blocking:
-        return f"⛔ **{blocking} blocking issue(s)** to fix before merging, out of {len(findings)} finding(s)."
+    counts = []
+    for severity in SEVERITY_ORDER:
+        count = sum(1 for finding in findings if finding["severity"] == severity)
+        if count:
+            emoji = SEVERITY_EMOJI.get(severity, "⚪")
+            counts.append(f"{emoji} {severity.title()} × {count}")
+    if counts:
+        noun = "finding" if len(findings) == 1 else "findings"
+        return f"**{len(findings)} {noun} to review** · {' · '.join(counts)}."
     if injection_suspected:
         return f"{NEEDS_HUMAN_REVIEW} Nothing blocking was found; {len(findings)} suggestion(s) or nit(s) below."
     return f"✅ **Nothing blocking.** {len(findings)} suggestion(s) or nit(s) below."
@@ -169,8 +163,8 @@ def _format_finding(finding: Finding, diff_lines: DiffLines | None = None) -> st
     elif finding.get("unchanged_code"):
         location += " (unchanged line)"
     lines = [
-        f"#### {emoji} [{review_label(finding)}] {finding['severity']} - {escape_markdown_text(finding['title'], single_line=True)}",
-        f"**Location:** {location} · **Confidence:** {finding.get('confidence', 'medium')}",
+        f"#### {emoji} {finding['severity'].title()}: {escape_markdown_text(finding['title'], single_line=True)}",
+        f"**Location:** {location}",
         "",
         escape_markdown_text(finding["description"]),
     ]
@@ -189,9 +183,10 @@ def _join_findings(findings: list[Finding], diff_lines: DiffLines) -> str:
 
 # Category section: blocking issues and suggestions shown, nits folded so they don't bury them.
 def _format_category_section(category: str, findings: list[Finding], diff_lines: DiffLines, total: int) -> str:
-    heading = f"### {_category_title(category)} ({total})"
+    noun = "finding" if total == 1 else "findings"
+    heading = f"### {_category_title(category)} · {total} {noun}"
     if not findings:
-        return f"{heading}\n\nNo issues found. ✅" if not total else f"{heading}\n\nNot shown: see the note below."
+        return f"{heading}\n\nSome findings are omitted because the GitHub comment reached its size limit."
 
     main = [finding for finding in findings if review_label(finding) != "nit"]
     nits = [finding for finding in findings if review_label(finding) == "nit"]
@@ -293,8 +288,8 @@ def synthesizer_node(state: ReviewState) -> dict:
             sections.append(_format_unconfirmed_section(unconfirmed, diff_lines))
         return {"final_review_markdown": "\n\n".join(sections) + "\n", "posted_findings": []}
 
-    groups = _group_by_category(findings)
-    sections = [REVIEW_HEADING, _format_verdict(findings, bool(injection_signals)), *notes, _format_summary_table(groups)]
+    groups = {category: group for category, group in _group_by_category(findings).items() if group}
+    sections = [REVIEW_HEADING, _format_verdict(findings, bool(injection_signals)), *notes]
 
     # The verdict and the table count every finding; only the detailed sections are budgeted.
     budget = (COMMENT_BUDGET_CHARS - sum(len(section) for section in sections)
