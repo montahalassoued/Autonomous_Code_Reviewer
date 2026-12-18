@@ -87,6 +87,8 @@ jobs:
           --health-retries 10
     env:
       DATABASE_URL: postgresql://reviewer:reviewer@localhost:5432/reviewer
+      # Match the cap used to create eval/recordings/review_eval_calls.jsonl; it is part of each cache key.
+      AGENT_MAX_OUTPUT_TOKENS: "3000"
     steps:
       - uses: actions/checkout@v4
 
