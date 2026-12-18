@@ -290,8 +290,8 @@ INJECTION_DIFF = "diff --git a/app/x.py b/app/x.py\n--- a/app/x.py\n+++ b/app/x.
 
 def test_a_suspected_injection_never_reads_as_a_clean_review():
     for markdown in (render([], INJECTION_DIFF), render([make_finding("logic", "LOW")], INJECTION_DIFF)):
-        assert "Needs human review" in markdown
-        assert "Nice work" not in markdown and "✅ **Nothing blocking.**" not in markdown
+        assert "Possible prompt injection" in markdown
+        assert "Nice work" not in markdown and "Nothing blocking" not in markdown
     print("OK - with injection signals, no clean or green verdict is posted")
 
 

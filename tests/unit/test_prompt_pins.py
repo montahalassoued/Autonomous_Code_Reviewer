@@ -8,7 +8,7 @@ from review.agents.security.agent import SECURITY_AGENT
 # A prompt, rules.py or examples.json edit changes it: re-run the benchmark for that agent before updating it here.
 PINNED_PROMPT_HASHES = {
     "security": "6ebdb6c043ebbe6c",
-    "logic": "c8d2908cd6bff128",
+    "logic": "724c862e2fca332c",
     "quality": "13c93d062c537f83",
 }
 
