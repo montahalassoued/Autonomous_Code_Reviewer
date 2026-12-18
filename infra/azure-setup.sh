@@ -32,12 +32,12 @@
 #        export ALLOWED_OWNERS='your-login'          # owners whose every repo is reviewed, comma-separated
 #        export ALLOWED_REPOS=''                     # optional: single repos on top, owner/repo
 #        # Both apps need (the reviews table: API dedupe, worker review status):
-#        export DATABASE_URL='postgresql://user:password@host:5432/dbname?sslmode=require'
+#        export DATABASE_URL_PROD='postgresql://user:password@host:5432/dbname?sslmode=require'
 #        # Worker needs:
 #        export GROQ_API_KEY='...'
 #        # optional (Langfuse tracing, worker only):
 #        export LANGFUSE_PUBLIC_KEY='...' LANGFUSE_SECRET_KEY='...'
-#   3. Run:   ACR_NAME=... STORAGE_ACCOUNT_NAME=... GITHUB_REPO=owner/repo \
+#   3. Run:   GITHUB_ENVIRONMENT=production_autonomous_review ACR_NAME=... STORAGE_ACCOUNT_NAME=... GITHUB_REPO=owner/repo \
 #               bash infra/azure-setup.sh
 #      Set PAUSE=1 to stop and wait for Enter between steps.
 #
@@ -46,6 +46,13 @@
 # API no longer needs (from the old single-container layout) are removed from it.
 # =============================================================================
 set -euo pipefail
+
+# Keep the Azure production database input separate from a developer's local
+# DATABASE_URL. Accept the mixed-case spelling too, then pass it to Container
+# Apps under DATABASE_URL, which is the name the application reads at runtime.
+DATABASE_URL_PROD="${DATABASE_URL_PROD:-${DATABASE_URL_Prod:-}}"
+DATABASE_URL="$DATABASE_URL_PROD"
+export DATABASE_URL
 
 # Git Bash on Windows rewrites arguments that start with "/" (like Azure
 # resource ids "/subscriptions/...") into Windows paths. This turns it off.
@@ -111,6 +118,7 @@ pause() { if [ "${PAUSE:-0}" = "1" ]; then read -r -p "Press Enter to continue (
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 # ------------------------------- PRE-CHECKS ----------------------------------
+[ -n "$DATABASE_URL_PROD" ] || die "Export DATABASE_URL_PROD with the Azure PostgreSQL connection URL."
 [ -n "$ACR_NAME" ] || die "Set ACR_NAME (globally unique, lowercase letters/digits, 5-50 chars). Example: ACR_NAME=acrcodereviewer123 bash infra/azure-setup.sh"
 [[ "$ACR_NAME" =~ ^[a-z0-9]{5,50}$ ]] || die "ACR_NAME must be 5-50 lowercase letters/digits only (no dashes)."
 [ -n "$STORAGE_ACCOUNT_NAME" ] || die "Set STORAGE_ACCOUNT_NAME (globally unique, lowercase letters/digits, 3-24 chars)."
@@ -132,7 +140,7 @@ done
 [ "$missing" = "0" ] || die "Export the missing variables listed above, then re-run."
 [ -n "${ALLOWED_OWNERS:-}${ALLOWED_REPOS:-}" ] || die "Export ALLOWED_OWNERS='your-login' (the webhook ignores every other owner's repos)."
 [[ "${GITHUB_APP_ID:-}" =~ ^[0-9]+$ ]] || die "Export GITHUB_APP_ID, the number on the GitHub App's page (docs/GITHUB_APP.md)."
-[[ "$DATABASE_URL" =~ ^postgres(ql)?:// ]] || die "DATABASE_URL must start with postgresql:// (see infra/README.md, \"Postgres\")."
+[[ "$DATABASE_URL" =~ ^postgres(ql)?:// ]] || die "DATABASE_URL_PROD must start with postgresql:// (see infra/README.md, \"Postgres\")."
 
 # Env var NAME -> Container Apps secret name (lowercase, dashes; secret names cannot contain '_').
 secret_name() { echo "$1" | tr 'A-Z_' 'a-z-'; }
@@ -485,7 +493,7 @@ APP_FQDN="$(az containerapp show --name "$APP_NAME" --resource-group "$RESOURCE_
 cat <<EOF
 
 =============================================================================
-DONE. Add these to GitHub: Settings > Secrets and variables > Actions
+DONE. Add these to GitHub: Settings > Environments > production_autonomous_review
 
 SECRETS (identifiers, not passwords - but keep them as secrets anyway):
   AZURE_CLIENT_ID        = $OIDC_CLIENT_ID

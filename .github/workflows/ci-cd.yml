@@ -5,9 +5,9 @@
 #   Apps: the API (verifies webhooks and enqueues reviews, starts in seconds) and the review
 #   worker (runs reviews from the queue, checking out each job's commit). It then smoke-tests both.
 # Inputs: The repository source.
-#   GitHub secrets:    AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID (OIDC, no passwords).
-#   GitHub variables:  AZURE_RESOURCE_GROUP, ACR_NAME, CONTAINER_APP_NAME (the API),
-#                      WORKER_APP_NAME (the review worker).
+#   GitHub environment `production_autonomous_review`: OIDC secrets AZURE_CLIENT_ID, AZURE_TENANT_ID,
+#   AZURE_SUBSCRIPTION_ID and variables AZURE_RESOURCE_GROUP, ACR_NAME,
+#   CONTAINER_APP_NAME (API), WORKER_APP_NAME (worker).
 #   App secrets (GROQ_API_KEY, etc.) are NOT used here. They live in the Container Apps.
 # Outputs: Image <ACR_NAME>.azurecr.io/autonomous-code-reviewer:<git sha> (and :latest), a new
 #   revision of the worker and of the API running that image, and a job summary. The API is
@@ -184,9 +184,8 @@ jobs:
   #    infra/azure-setup.sh's output to turn deploys on. Once ACR_NAME is set, a
   #    missing setting (for example WORKER_APP_NAME) fails the job at the
   #    "Check required settings" step.
-  #    No `environment:` on purpose: the federated credential trusts only
-  #    repo:OWNER/REPO:ref:refs/heads/main, and an environment would change the
-  #    OIDC subject and fail with AADSTS70021.
+  #    The production_autonomous_review environment is restricted to main. Its OIDC credential
+  #    trusts repo:OWNER/REPO:environment:production_autonomous_review.
   # ---------------------------------------------------------------------------
   deploy:
     name: Push and deploy to Azure Container Apps
@@ -194,6 +193,7 @@ jobs:
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && vars.ACR_NAME != ''
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    environment: production_autonomous_review
     permissions:
       contents: read
       id-token: write   # required by azure/login (OIDC)

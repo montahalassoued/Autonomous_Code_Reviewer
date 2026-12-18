@@ -73,7 +73,7 @@ A job is deleted from the queue only after it succeeded. If the worker crashes o
 
 **Storage.** `allow-shared-key-access` is false, so there are no account keys to leak. Consequences: use `--auth-mode login` with `az storage` commands, and the portal's data browser needs your own data-role assignment (see "Inspecting the queues"). Local development with Azurite uses a connection string and never touches this account. The queues are created through the Azure Resource Manager API (`az rest`), which needs only Contributor on the resource group, not a data role. The app also creates them on start if they are missing.
 
-**Postgres (create it before running the script).** The API and the worker need `DATABASE_URL` for the `reviews` table (the API dedupes on it, the worker records each review's status), which replaced the Azure Table dedupe (`docs/DECISIONS.md`). The script does not create a Postgres server: create one, then `export DATABASE_URL='postgresql://user:password@host:5432/dbname?sslmode=require'` before running it. The script stops at once if it is missing, and stores it as a secret on both apps with `DEDUPE_BACKEND=postgres`; the API applies the migrations at startup. There is deliberately no fallback to in-memory dedupe, because it would let two replicas review the same commit twice. Plain Postgres is enough (no migration needs pgvector). Where to host it (Azure Database for PostgreSQL Flexible Server, tier and cost) is an open decision in `docs/ARCHITECTURE.md`.
+**Postgres (create it before running the script).** The API and the worker need `DATABASE_URL` at runtime for the `reviews` table (the API dedupes on it, the worker records each review's status), which replaced the Azure Table dedupe (`docs/DECISIONS.md`). The script does not create a Postgres server: create one, then export its production connection URL as `DATABASE_URL_PROD` before running the script. (`DATABASE_URL_Prod` is also accepted.) The script maps this input to the runtime `DATABASE_URL`, validates it, and stores it as a secret on both apps with `DEDUPE_BACKEND=postgres`; the API applies the migrations at startup. This keeps the developer's local `DATABASE_URL` separate. There is deliberately no fallback to in-memory dedupe, because it would let two replicas review the same commit twice. Plain Postgres is enough (no migration needs pgvector).
 
 ## Prerequisites
 
@@ -134,13 +134,13 @@ Steps in the script:
 6. Storage account, queues, and the queue data role for the identity (then waits 60 seconds for roles to take effect).
 7. API Container App: placeholder image, ingress on port 8000, secrets, env vars, probes (generated YAML, deleted afterwards; it contains no secret values).
 8. Worker Container App: placeholder image, no ingress, secrets, env vars, command override and termination grace period (generated YAML).
-9. GitHub OIDC: app registration, service principal, federated credential for `repo:OWNER/REPO:ref:refs/heads/main`, `Contributor` on the resource group (covers updating both apps), `AcrPush` on the ACR.
+9. GitHub OIDC: app registration, service principal, federated credentials for `repo:OWNER/REPO:ref:refs/heads/main` and the `production_autonomous_review` environment, `Contributor` on the resource group (covers updating both apps), `AcrPush` on the ACR.
 
 **Expected quirk:** the placeholder image listens on port 80 and has no `python -m app.worker`, so the first revision of both apps shows as unhealthy or failed until the pipeline deploys the real image. This goes away after the first successful deploy.
 
 ## GitHub secrets and variables
 
-At the end the script prints these values. Add them in the repo under **Settings, Secrets and variables, Actions**.
+At the end the script prints these values. Add them under **Settings, Environments, production_autonomous_review**. The deploy job uses this environment and only runs from `main`.
 
 **Secrets** (tab "Secrets"):
 
@@ -161,7 +161,7 @@ At the end the script prints these values. Add them in the repo under **Settings
 
 There is no client secret or password anywhere. The app's own API keys are stored once as Container Apps secrets by the script, not in GitHub.
 
-The federated credential only trusts workflows running on the **main branch**. If the workflow uses a GitHub `environment:` or runs on pull requests, add a matching credential (re-run the script with `GITHUB_ENVIRONMENT=<name>` for environments); otherwise `azure/login` fails with an `AADSTS70021` "no matching federated identity" error.
+The setup script creates a branch credential for `main` and, when `GITHUB_ENVIRONMENT=production_autonomous_review` is set, an environment credential for `repo:OWNER/REPO:environment:production_autonomous_review`. Restrict the GitHub `production_autonomous_review` environment to the `main` branch. A workflow job that uses another environment name needs a matching federated credential or `azure/login` fails with `AADSTS70021`.
 
 ## Point the GitHub webhook at the app
 
