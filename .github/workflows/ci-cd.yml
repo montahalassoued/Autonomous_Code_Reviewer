@@ -275,9 +275,11 @@ jobs:
             --name "$WORKER_APP_NAME" \
             --resource-group "$AZURE_RESOURCE_GROUP" \
             --image "${IMAGE}:${GITHUB_SHA}" \
+            --command python \
+            --args "-m" "app.worker" \
             -o none
-        # Only --image is passed. The command (python -m app.worker), env vars and secrets
-        # are part of the app template created by infra/azure-setup.sh and stay as they are.
+        # Set the worker command only with the real project image. Infrastructure setup
+        # uses a quickstart placeholder that does not contain app.worker.
 
       # The worker has no ingress, so there is no /health. Two checks, both required:
       #   a. The LATEST revision runs this commit's image, and it is the latest READY revision.

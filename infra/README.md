@@ -64,7 +64,7 @@ A job is deleted from the queue only after it succeeded. If the worker crashes o
 - **Command override.** The container runs `python -m app.worker` instead of the image's default (uvicorn). The script sets `command: ["python"]` and `args: ["-m", "app.worker"]` in YAML. Later `az containerapp update --image ...` keeps this command; only the image changes.
 - **No ingress and no probes.** It has no HTTP port. If the process dies, Container Apps restarts it and the unfinished message reappears on the queue.
 - **Min = max = 1 replica.** Each job checks out its repo and builds its call graph (a few are cached in memory). Extra replicas would each keep their own cache (more memory and vCPU). Scaling out is correct but costly; do it only if the queue backs up. A KEDA queue-length scale rule is included, commented out, at the end of step 8 in the script. Do not set min replicas to 0: every cold start would re-clone and re-parse before the first job.
-- **Termination grace period 600s.** On a new revision or restart, Container Apps sends SIGTERM and waits up to this long. The worker finishes its current job before exiting. As far as I know 600 seconds is the platform maximum (default 30); verify with the command below. If a review is killed mid-way, nothing is lost: it is retried after the visibility timeout.
+- **Shutdown behavior.** Express environments don't support a custom termination grace period. If a worker is stopped during a review, the message becomes visible again after the queue visibility timeout and the review is retried.
 - `REVIEW_VISIBILITY_TIMEOUT_S=900` must be longer than the longest review. If it is shorter, a second worker (or the same one after a restart) could receive the same message while the first is still running.
 - Env vars `GITHUB_APP_ID`; secrets `GROQ_API_KEY`, `GITHUB_APP_PRIVATE_KEY`, optional `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` (plus plain `LANGFUSE_HOST`).
 - **No persistent volume.** Each job checks out the event's repo at the reviewed commit on the container's temporary disk (only that commit is fetched); a restart fetches again on the next job. An Azure Files volume would keep the checkouts but is not set up yet.
@@ -133,7 +133,7 @@ Steps in the script:
 5. Managed identity + `AcrPull`.
 6. Storage account, queues, and the queue data role for the identity (then waits 60 seconds for roles to take effect).
 7. API Container App: placeholder image, ingress on port 8000, secrets, env vars, probes (generated YAML, deleted afterwards; it contains no secret values).
-8. Worker Container App: placeholder image, no ingress, secrets, env vars, command override and termination grace period (generated YAML).
+8. Worker Container App: placeholder image, no ingress, secrets and env vars (generated YAML). The worker command is added by GitHub Actions when it deploys the real project image.
 9. GitHub OIDC: app registration, service principal, federated credentials for `repo:OWNER/REPO:ref:refs/heads/main` and the `production_autonomous_review` environment, `Contributor` on the resource group (covers updating both apps), `AcrPush` on the ACR.
 
 **Expected quirk:** the placeholder image listens on port 80 and has no `python -m app.worker`, so the first revision of both apps shows as unhealthy or failed until the pipeline deploys the real image. This goes away after the first successful deploy.

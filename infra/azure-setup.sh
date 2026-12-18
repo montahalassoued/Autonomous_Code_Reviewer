@@ -101,12 +101,11 @@ WORKER_CPU="2.0"
 WORKER_MEMORY="4.0Gi"
 WORKER_MIN_REPLICAS=1
 WORKER_MAX_REPLICAS=1
-# SIGTERM handling: the worker finishes its current job before exiting. Container
-# Apps allows up to 600 seconds here (default 30). A job that runs longer is
-# killed and simply reappears on the queue after the visibility timeout.
-WORKER_TERMINATION_GRACE_S=600
+# Express environments don't support a custom termination grace period. If the
+# worker is stopped during a review, the queue message becomes visible again
+# after the visibility timeout and the job is retried.
 REVIEW_VISIBILITY_TIMEOUT_S=900   # must exceed the longest review
-# LLM calls stop here, leaving the post step time to finish within the 600s grace and the 900s visibility.
+# LLM calls stop before the queue visibility timeout so failed/interrupted jobs can be retried.
 REVIEW_DEADLINE_S=500
 MAX_ATTEMPTS=3
 
@@ -257,21 +256,21 @@ YAML_PLAIN_ENV=()
 YAML_KIND="api"
 
 # Writes the container template YAML. It contains ONLY secretRef names, never values.
-# Why YAML: the CLI flags cannot set probes, command/args or terminationGracePeriodSeconds
-# in one place, and a YAML update replaces the whole container spec, so it repeats
+# Why YAML: the CLI flags cannot set probes or command/args in one place, and a
+# YAML update replaces the whole container spec, so it repeats
 # image, resources and env.
 write_app_yaml() {   # $1 = file, $2 = app name, $3 = image, $4 = cpu, $5 = memory
   local file="$1" name="$2" image="$3" cpu="$4" mem="$5" v kv
   {
     echo "properties:"
     echo "  template:"
-    if [ "$YAML_KIND" = "worker" ]; then
-      echo "    terminationGracePeriodSeconds: $WORKER_TERMINATION_GRACE_S"
-    fi
     echo "    containers:"
     echo "      - name: $name"
     echo "        image: $image"
-    if [ "$YAML_KIND" = "worker" ]; then
+    # During initial infrastructure setup, the quickstart placeholder image
+    # does not contain our Python worker. Leave its image entrypoint untouched;
+    # the deployment workflow applies the worker command with the real image.
+    if [ "$YAML_KIND" = "worker" ] && [ "$image" != "$PLACEHOLDER_IMAGE" ]; then
       echo "        command: [\"python\"]"
       echo "        args: [\"-m\", \"app.worker\"]"
     fi
