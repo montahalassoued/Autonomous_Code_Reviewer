@@ -271,7 +271,7 @@ jobs:
             --resource-group "$AZURE_RESOURCE_GROUP" \
             --image "${IMAGE}:${GITHUB_SHA}" \
             --command python \
-            --args "-m" "app.worker" \
+            --args=-m "app.worker" \
             -o none
         # Set the worker command only with the real project image. Infrastructure setup
         # uses a quickstart placeholder that does not contain app.worker.
