@@ -47,7 +47,7 @@ A job is deleted from the queue only after it succeeded. If the worker crashes o
 | Storage account (StorageV2, Standard_LRS) | Holds the queues | Queue `review-jobs`, poison queue `review-jobs-poison`. Shared-key access is disabled and TLS 1.2 is the minimum, so only Entra identities can reach it |
 | API Container App | The webhook endpoint | Public HTTPS URL, health probes, revisions for rollback |
 | Worker Container App | Runs the reviews | Same image, started with `python -m app.worker`; no ingress, no public URL |
-| Entra app registration + federated credential | A trust rule: "tokens from GitHub Actions for this repo's `main` branch may act as this identity" | Lets the pipeline log in to Azure with OIDC, with no stored password |
+| Entra app registration + federated credentials | Trust rules for GitHub Actions on `main` and in `production_autonomous_review` | Lets the pipeline log in to Azure with OIDC, with no stored password |
 
 ### Settings chosen and why
 
@@ -161,7 +161,7 @@ At the end the script prints these values. Add them under **Settings, Environmen
 
 There is no client secret or password anywhere. The app's own API keys are stored once as Container Apps secrets by the script, not in GitHub.
 
-The setup script creates a branch credential for `main` and, when `GITHUB_ENVIRONMENT=production_autonomous_review` is set, an environment credential for `repo:OWNER/REPO:environment:production_autonomous_review`. Restrict the GitHub `production_autonomous_review` environment to the `main` branch. A workflow job that uses another environment name needs a matching federated credential or `azure/login` fails with `AADSTS70021`.
+The setup script creates a branch credential for `main` and an environment credential for `repo:OWNER/REPO:environment:production_autonomous_review` by default. Restrict the GitHub `production_autonomous_review` environment to the `main` branch. If you rename the environment, set `GITHUB_ENVIRONMENT=<name>` when running the setup script and use the same name in the workflow; otherwise `azure/login` fails with an `AADSTS70021` "no matching federated identity" error.
 
 ## Point the GitHub webhook at the app
 
