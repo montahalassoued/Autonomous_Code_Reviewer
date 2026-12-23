@@ -32,12 +32,12 @@
 #        export ALLOWED_OWNERS='your-login'          # owners whose every repo is reviewed, comma-separated
 #        export ALLOWED_REPOS=''                     # optional: single repos on top, owner/repo
 #        # Both apps need (the reviews table: API dedupe, worker review status):
-#        export DATABASE_URL='postgresql://user:password@host:5432/dbname?sslmode=require'
+#        export DATABASE_URL_PROD='postgresql://user:password@host:5432/dbname?sslmode=require'
 #        # Worker needs:
 #        export GROQ_API_KEY='...'
 #        # optional (Langfuse tracing, worker only):
 #        export LANGFUSE_PUBLIC_KEY='...' LANGFUSE_SECRET_KEY='...'
-#   3. Run:   ACR_NAME=... STORAGE_ACCOUNT_NAME=... GITHUB_REPO=owner/repo \
+#   3. Run:   GITHUB_ENVIRONMENT=production_autonomous_review ACR_NAME=... STORAGE_ACCOUNT_NAME=... GITHUB_REPO=owner/repo \
 #               bash infra/azure-setup.sh
 #      Set PAUSE=1 to stop and wait for Enter between steps.
 #
@@ -46,6 +46,13 @@
 # API no longer needs (from the old single-container layout) are removed from it.
 # =============================================================================
 set -euo pipefail
+
+# Keep the Azure production database input separate from a developer's local
+# DATABASE_URL. Accept the mixed-case spelling too, then pass it to Container
+# Apps under DATABASE_URL, which is the name the application reads at runtime.
+DATABASE_URL_PROD="${DATABASE_URL_PROD:-${DATABASE_URL_Prod:-}}"
+DATABASE_URL="$DATABASE_URL_PROD"
+export DATABASE_URL
 
 # Git Bash on Windows rewrites arguments that start with "/" (like Azure
 # resource ids "/subscriptions/...") into Windows paths. This turns it off.
@@ -60,9 +67,9 @@ ENV_NAME="${ENV_NAME:-cae-code-reviewer}"          # Container Apps environment
 APP_NAME="${CONTAINER_APP_NAME:-${APP_NAME:-ca-code-reviewer}}"   # API Container App
 WORKER_APP_NAME="${WORKER_APP_NAME:-ca-code-reviewer-worker}"     # Worker Container App
 GITHUB_REPO="${GITHUB_REPO:-}"                     # REQUIRED: "owner/repo" that hosts the workflow
-# Optional: if the workflow job uses a GitHub *environment* (environment: prod),
-# set its name here and a second federated credential is created for it.
-GITHUB_ENVIRONMENT="${GITHUB_ENVIRONMENT:-}"
+# The deploy workflow uses this GitHub environment. Create a matching OIDC
+# credential by default; override only when the workflow uses another name.
+GITHUB_ENVIRONMENT="${GITHUB_ENVIRONMENT:-production_autonomous_review}"
 
 LOG_WORKSPACE="${LOG_WORKSPACE:-log-code-reviewer}"
 IDENTITY_NAME="${IDENTITY_NAME:-id-code-reviewer-acrpull}"
@@ -94,12 +101,11 @@ WORKER_CPU="2.0"
 WORKER_MEMORY="4.0Gi"
 WORKER_MIN_REPLICAS=1
 WORKER_MAX_REPLICAS=1
-# SIGTERM handling: the worker finishes its current job before exiting. Container
-# Apps allows up to 600 seconds here (default 30). A job that runs longer is
-# killed and simply reappears on the queue after the visibility timeout.
-WORKER_TERMINATION_GRACE_S=600
+# Express environments don't support a custom termination grace period. If the
+# worker is stopped during a review, the queue message becomes visible again
+# after the visibility timeout and the job is retried.
 REVIEW_VISIBILITY_TIMEOUT_S=900   # must exceed the longest review
-# LLM calls stop here, leaving the post step time to finish within the 600s grace and the 900s visibility.
+# LLM calls stop before the queue visibility timeout so failed/interrupted jobs can be retried.
 REVIEW_DEADLINE_S=500
 MAX_ATTEMPTS=3
 
@@ -111,6 +117,7 @@ pause() { if [ "${PAUSE:-0}" = "1" ]; then read -r -p "Press Enter to continue (
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 # ------------------------------- PRE-CHECKS ----------------------------------
+[ -n "$DATABASE_URL_PROD" ] || die "Export DATABASE_URL_PROD with the Azure PostgreSQL connection URL."
 [ -n "$ACR_NAME" ] || die "Set ACR_NAME (globally unique, lowercase letters/digits, 5-50 chars). Example: ACR_NAME=acrcodereviewer123 bash infra/azure-setup.sh"
 [[ "$ACR_NAME" =~ ^[a-z0-9]{5,50}$ ]] || die "ACR_NAME must be 5-50 lowercase letters/digits only (no dashes)."
 [ -n "$STORAGE_ACCOUNT_NAME" ] || die "Set STORAGE_ACCOUNT_NAME (globally unique, lowercase letters/digits, 3-24 chars)."
@@ -132,7 +139,7 @@ done
 [ "$missing" = "0" ] || die "Export the missing variables listed above, then re-run."
 [ -n "${ALLOWED_OWNERS:-}${ALLOWED_REPOS:-}" ] || die "Export ALLOWED_OWNERS='your-login' (the webhook ignores every other owner's repos)."
 [[ "${GITHUB_APP_ID:-}" =~ ^[0-9]+$ ]] || die "Export GITHUB_APP_ID, the number on the GitHub App's page (docs/GITHUB_APP.md)."
-[[ "$DATABASE_URL" =~ ^postgres(ql)?:// ]] || die "DATABASE_URL must start with postgresql:// (see infra/README.md, \"Postgres\")."
+[[ "$DATABASE_URL" =~ ^postgres(ql)?:// ]] || die "DATABASE_URL_PROD must start with postgresql:// (see infra/README.md, \"Postgres\")."
 
 # Env var NAME -> Container Apps secret name (lowercase, dashes; secret names cannot contain '_').
 secret_name() { echo "$1" | tr 'A-Z_' 'a-z-'; }
@@ -249,21 +256,21 @@ YAML_PLAIN_ENV=()
 YAML_KIND="api"
 
 # Writes the container template YAML. It contains ONLY secretRef names, never values.
-# Why YAML: the CLI flags cannot set probes, command/args or terminationGracePeriodSeconds
-# in one place, and a YAML update replaces the whole container spec, so it repeats
+# Why YAML: the CLI flags cannot set probes or command/args in one place, and a
+# YAML update replaces the whole container spec, so it repeats
 # image, resources and env.
 write_app_yaml() {   # $1 = file, $2 = app name, $3 = image, $4 = cpu, $5 = memory
   local file="$1" name="$2" image="$3" cpu="$4" mem="$5" v kv
   {
     echo "properties:"
     echo "  template:"
-    if [ "$YAML_KIND" = "worker" ]; then
-      echo "    terminationGracePeriodSeconds: $WORKER_TERMINATION_GRACE_S"
-    fi
     echo "    containers:"
     echo "      - name: $name"
     echo "        image: $image"
-    if [ "$YAML_KIND" = "worker" ]; then
+    # During initial infrastructure setup, the quickstart placeholder image
+    # does not contain our Python worker. Leave its image entrypoint untouched;
+    # the deployment workflow applies the worker command with the real image.
+    if [ "$YAML_KIND" = "worker" ] && [ "$image" != "$PLACEHOLDER_IMAGE" ]; then
       echo "        command: [\"python\"]"
       echo "        args: [\"-m\", \"app.worker\"]"
     fi
@@ -485,7 +492,7 @@ APP_FQDN="$(az containerapp show --name "$APP_NAME" --resource-group "$RESOURCE_
 cat <<EOF
 
 =============================================================================
-DONE. Add these to GitHub: Settings > Secrets and variables > Actions
+DONE. Add these to GitHub: Settings > Environments > production_autonomous_review
 
 SECRETS (identifiers, not passwords - but keep them as secrets anyway):
   AZURE_CLIENT_ID        = $OIDC_CLIENT_ID

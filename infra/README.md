@@ -47,7 +47,7 @@ A job is deleted from the queue only after it succeeded. If the worker crashes o
 | Storage account (StorageV2, Standard_LRS) | Holds the queues | Queue `review-jobs`, poison queue `review-jobs-poison`. Shared-key access is disabled and TLS 1.2 is the minimum, so only Entra identities can reach it |
 | API Container App | The webhook endpoint | Public HTTPS URL, health probes, revisions for rollback |
 | Worker Container App | Runs the reviews | Same image, started with `python -m app.worker`; no ingress, no public URL |
-| Entra app registration + federated credential | A trust rule: "tokens from GitHub Actions for this repo's `main` branch may act as this identity" | Lets the pipeline log in to Azure with OIDC, with no stored password |
+| Entra app registration + federated credentials | Trust rules for GitHub Actions on `main` and in `production_autonomous_review` | Lets the pipeline log in to Azure with OIDC, with no stored password |
 
 ### Settings chosen and why
 
@@ -64,7 +64,7 @@ A job is deleted from the queue only after it succeeded. If the worker crashes o
 - **Command override.** The container runs `python -m app.worker` instead of the image's default (uvicorn). The script sets `command: ["python"]` and `args: ["-m", "app.worker"]` in YAML. Later `az containerapp update --image ...` keeps this command; only the image changes.
 - **No ingress and no probes.** It has no HTTP port. If the process dies, Container Apps restarts it and the unfinished message reappears on the queue.
 - **Min = max = 1 replica.** Each job checks out its repo and builds its call graph (a few are cached in memory). Extra replicas would each keep their own cache (more memory and vCPU). Scaling out is correct but costly; do it only if the queue backs up. A KEDA queue-length scale rule is included, commented out, at the end of step 8 in the script. Do not set min replicas to 0: every cold start would re-clone and re-parse before the first job.
-- **Termination grace period 600s.** On a new revision or restart, Container Apps sends SIGTERM and waits up to this long. The worker finishes its current job before exiting. As far as I know 600 seconds is the platform maximum (default 30); verify with the command below. If a review is killed mid-way, nothing is lost: it is retried after the visibility timeout.
+- **Shutdown behavior.** Express environments don't support a custom termination grace period. If a worker is stopped during a review, the message becomes visible again after the queue visibility timeout and the review is retried.
 - `REVIEW_VISIBILITY_TIMEOUT_S=900` must be longer than the longest review. If it is shorter, a second worker (or the same one after a restart) could receive the same message while the first is still running.
 - Env vars `GITHUB_APP_ID`; secrets `GROQ_API_KEY`, `GITHUB_APP_PRIVATE_KEY`, optional `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` (plus plain `LANGFUSE_HOST`).
 - **No persistent volume.** Each job checks out the event's repo at the reviewed commit on the container's temporary disk (only that commit is fetched); a restart fetches again on the next job. An Azure Files volume would keep the checkouts but is not set up yet.
@@ -73,7 +73,7 @@ A job is deleted from the queue only after it succeeded. If the worker crashes o
 
 **Storage.** `allow-shared-key-access` is false, so there are no account keys to leak. Consequences: use `--auth-mode login` with `az storage` commands, and the portal's data browser needs your own data-role assignment (see "Inspecting the queues"). Local development with Azurite uses a connection string and never touches this account. The queues are created through the Azure Resource Manager API (`az rest`), which needs only Contributor on the resource group, not a data role. The app also creates them on start if they are missing.
 
-**Postgres (create it before running the script).** The API and the worker need `DATABASE_URL` for the `reviews` table (the API dedupes on it, the worker records each review's status), which replaced the Azure Table dedupe (`docs/DECISIONS.md`). The script does not create a Postgres server: create one, then `export DATABASE_URL='postgresql://user:password@host:5432/dbname?sslmode=require'` before running it. The script stops at once if it is missing, and stores it as a secret on both apps with `DEDUPE_BACKEND=postgres`; the API applies the migrations at startup. There is deliberately no fallback to in-memory dedupe, because it would let two replicas review the same commit twice. Plain Postgres is enough (no migration needs pgvector). Where to host it (Azure Database for PostgreSQL Flexible Server, tier and cost) is an open decision in `docs/ARCHITECTURE.md`.
+**Postgres (create it before running the script).** The API and the worker need `DATABASE_URL` at runtime for the `reviews` table (the API dedupes on it, the worker records each review's status), which replaced the Azure Table dedupe (`docs/DECISIONS.md`). The script does not create a Postgres server: create one, then export its production connection URL as `DATABASE_URL_PROD` before running the script. (`DATABASE_URL_Prod` is also accepted.) The script maps this input to the runtime `DATABASE_URL`, validates it, and stores it as a secret on both apps with `DEDUPE_BACKEND=postgres`; the API applies the migrations at startup. This keeps the developer's local `DATABASE_URL` separate. There is deliberately no fallback to in-memory dedupe, because it would let two replicas review the same commit twice. Plain Postgres is enough (no migration needs pgvector).
 
 ## Prerequisites
 
@@ -133,14 +133,14 @@ Steps in the script:
 5. Managed identity + `AcrPull`.
 6. Storage account, queues, and the queue data role for the identity (then waits 60 seconds for roles to take effect).
 7. API Container App: placeholder image, ingress on port 8000, secrets, env vars, probes (generated YAML, deleted afterwards; it contains no secret values).
-8. Worker Container App: placeholder image, no ingress, secrets, env vars, command override and termination grace period (generated YAML).
-9. GitHub OIDC: app registration, service principal, federated credential for `repo:OWNER/REPO:ref:refs/heads/main`, `Contributor` on the resource group (covers updating both apps), `AcrPush` on the ACR.
+8. Worker Container App: placeholder image, no ingress, secrets and env vars (generated YAML). The worker command is added by GitHub Actions when it deploys the real project image.
+9. GitHub OIDC: app registration, service principal, federated credentials for `repo:OWNER/REPO:ref:refs/heads/main` and the `production_autonomous_review` environment, `Contributor` on the resource group (covers updating both apps), `AcrPush` on the ACR.
 
 **Expected quirk:** the placeholder image listens on port 80 and has no `python -m app.worker`, so the first revision of both apps shows as unhealthy or failed until the pipeline deploys the real image. This goes away after the first successful deploy.
 
 ## GitHub secrets and variables
 
-At the end the script prints these values. Add them in the repo under **Settings, Secrets and variables, Actions**.
+At the end the script prints these values. Add them under **Settings, Environments, production_autonomous_review**. The deploy job uses this environment and only runs from `main`.
 
 **Secrets** (tab "Secrets"):
 
@@ -161,7 +161,7 @@ At the end the script prints these values. Add them in the repo under **Settings
 
 There is no client secret or password anywhere. The app's own API keys are stored once as Container Apps secrets by the script, not in GitHub.
 
-The federated credential only trusts workflows running on the **main branch**. If the workflow uses a GitHub `environment:` or runs on pull requests, add a matching credential (re-run the script with `GITHUB_ENVIRONMENT=<name>` for environments); otherwise `azure/login` fails with an `AADSTS70021` "no matching federated identity" error.
+The setup script creates a branch credential for `main` and an environment credential for `repo:OWNER/REPO:environment:production_autonomous_review` by default. Restrict the GitHub `production_autonomous_review` environment to the `main` branch. If you rename the environment, set `GITHUB_ENVIRONMENT=<name>` when running the setup script and use the same name in the workflow; otherwise `azure/login` fails with an `AADSTS70021` "no matching federated identity" error.
 
 ## Point the GitHub webhook at the app
 
