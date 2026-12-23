@@ -47,7 +47,7 @@ A job is deleted from the queue only after it succeeded. If the worker crashes o
 | Storage account (StorageV2, Standard_LRS) | Holds the queues | Queue `review-jobs`, poison queue `review-jobs-poison`. Shared-key access is disabled and TLS 1.2 is the minimum, so only Entra identities can reach it |
 | API Container App | The webhook endpoint | Public HTTPS URL, health probes, revisions for rollback |
 | Worker Container App | Runs the reviews | Same image, started with `python -m app.worker`; no ingress, no public URL |
-| Entra app registration + federated credential | A trust rule: "tokens from GitHub Actions for this repo's `main` branch may act as this identity" | Lets the pipeline log in to Azure with OIDC, with no stored password |
+| Entra app registration + federated credentials | Trust rules for GitHub Actions on `main` and in `production_autonomous_review` | Lets the pipeline log in to Azure with OIDC, with no stored password |
 
 ### Settings chosen and why
 
@@ -134,7 +134,7 @@ Steps in the script:
 6. Storage account, queues, and the queue data role for the identity (then waits 60 seconds for roles to take effect).
 7. API Container App: placeholder image, ingress on port 8000, secrets, env vars, probes (generated YAML, deleted afterwards; it contains no secret values).
 8. Worker Container App: placeholder image, no ingress, secrets, env vars, command override and termination grace period (generated YAML).
-9. GitHub OIDC: app registration, service principal, federated credential for `repo:OWNER/REPO:ref:refs/heads/main`, `Contributor` on the resource group (covers updating both apps), `AcrPush` on the ACR.
+9. GitHub OIDC: app registration, service principal, federated credentials for `repo:OWNER/REPO:ref:refs/heads/main` and `repo:OWNER/REPO:environment:production_autonomous_review`, `Contributor` on the resource group (covers updating both apps), `AcrPush` on the ACR.
 
 **Expected quirk:** the placeholder image listens on port 80 and has no `python -m app.worker`, so the first revision of both apps shows as unhealthy or failed until the pipeline deploys the real image. This goes away after the first successful deploy.
 
@@ -161,7 +161,7 @@ At the end the script prints these values. Add them in the repo under **Settings
 
 There is no client secret or password anywhere. The app's own API keys are stored once as Container Apps secrets by the script, not in GitHub.
 
-The federated credential only trusts workflows running on the **main branch**. If the workflow uses a GitHub `environment:` or runs on pull requests, add a matching credential (re-run the script with `GITHUB_ENVIRONMENT=<name>` for environments); otherwise `azure/login` fails with an `AADSTS70021` "no matching federated identity" error.
+The script creates both the **main branch** and **production_autonomous_review environment** federated credentials. The deploy job references that environment so GitHub exposes its variables and secrets. If you rename the environment, set `GITHUB_ENVIRONMENT=<name>` when running the setup script and use the same name in the workflow; otherwise `azure/login` fails with an `AADSTS70021` "no matching federated identity" error.
 
 ## Point the GitHub webhook at the app
 

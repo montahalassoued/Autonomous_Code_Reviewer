@@ -60,9 +60,9 @@ ENV_NAME="${ENV_NAME:-cae-code-reviewer}"          # Container Apps environment
 APP_NAME="${CONTAINER_APP_NAME:-${APP_NAME:-ca-code-reviewer}}"   # API Container App
 WORKER_APP_NAME="${WORKER_APP_NAME:-ca-code-reviewer-worker}"     # Worker Container App
 GITHUB_REPO="${GITHUB_REPO:-}"                     # REQUIRED: "owner/repo" that hosts the workflow
-# Optional: if the workflow job uses a GitHub *environment* (environment: prod),
-# set its name here and a second federated credential is created for it.
-GITHUB_ENVIRONMENT="${GITHUB_ENVIRONMENT:-}"
+# The deploy workflow uses this GitHub environment. Create a matching OIDC
+# credential by default; override only when the workflow uses another name.
+GITHUB_ENVIRONMENT="${GITHUB_ENVIRONMENT:-production_autonomous_review}"
 
 LOG_WORKSPACE="${LOG_WORKSPACE:-log-code-reviewer}"
 IDENTITY_NAME="${IDENTITY_NAME:-id-code-reviewer-acrpull}"
