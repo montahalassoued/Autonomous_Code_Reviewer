@@ -55,6 +55,7 @@ USER app
 
 # Source last (changes most often). .dockerignore keeps .env, tests, docs out.
 COPY --chown=app:app . .
+COPY --chown=app:app --chmod=755 worker-entrypoint.sh /usr/local/bin/review-worker
 
 EXPOSE 8000
 
