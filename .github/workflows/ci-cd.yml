@@ -181,19 +181,15 @@ jobs:
   # ---------------------------------------------------------------------------
   # 3. deploy - push one image to ACR, then update the worker and the API to it.
   #    Runs ONLY for push to main or a manual run on main. Never for PRs.
-  #    It's skipped (not failed) until the ACR_NAME repository variable exists, so
-  #    CI stays green before Azure is set up. Add the variables from
-  #    infra/azure-setup.sh's output to turn deploys on. Once ACR_NAME is set, a
-  #    missing setting (for example WORKER_APP_NAME) fails the job at the
-  #    "Check required settings" step.
-  #    No `environment:` on purpose: the federated credential trusts only
-  #    repo:OWNER/REPO:ref:refs/heads/main, and an environment would change the
-  #    OIDC subject and fail with AADSTS70021.
+  #    Runs only for pushes to main or a manual run on main. The job uses the
+  #    production GitHub environment for its variables, secrets and OIDC subject.
+  #    Its first step validates every required setting after the environment is loaded.
   # ---------------------------------------------------------------------------
   deploy:
     name: Push and deploy to Azure Container Apps
     needs: [build, postgres, eval-gate]   # never deploy code that failed against Postgres or made a golden review worse
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && vars.ACR_NAME != ''
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    environment: production_autonomous_review
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
